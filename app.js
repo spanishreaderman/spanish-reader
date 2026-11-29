@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.9'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.10'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -490,12 +490,16 @@ async function loadShelf() {
   try { SHELF = await (await fetch('shelf/index.json')).json(); } catch (e) { SHELF = []; }
   try { shelfLv = localStorage.getItem('shelfLv'); } catch (e) {}
   if (!LEVELS.includes(shelfLv)) shelfLv = 'A1';
+  // closed by default; remember if you open it
+  const det = $('#shelfBox'); try { det.open = localStorage.getItem('shelfOpen') === '1'; } catch (e) {}
+  det.addEventListener('toggle', () => { try { localStorage.setItem('shelfOpen', det.open ? '1' : '0'); } catch (e) {} });
   renderShelf();
 }
 function renderShelf() {
   const box = $('#shelf'); if (!box || !SHELF) return;
   if (!SHELF.length) { box.hidden = true; return; }
   box.hidden = false;
+  $('#shelfCount').textContent = SHELF.length + ' stories';
   const lvs = LEVELS.filter(l => SHELF.some(x => x.level === l));
   if (!lvs.includes(shelfLv)) shelfLv = lvs[0];
   $('#lvTabs').innerHTML = lvs.map(l => `<button data-lv="${l}" class="${l === shelfLv ? 'on' : ''}" aria-pressed="${l === shelfLv}">${l}<small>${SHELF.filter(x => x.level === l).length}</small></button>`).join('');
