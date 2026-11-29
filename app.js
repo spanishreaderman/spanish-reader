@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.14'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.15'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -505,8 +505,11 @@ function show(view) {
   $('#backBtn').hidden = view === 'libraryView';
   $('#barRight').innerHTML = '';
   document.body.classList.toggle('reading', view === 'readerView'); // page buttons are pinned to the bottom while reading
-  closeSheet(); window.scrollTo(0, 0);
+  closeSheet(); window.scrollTo(0, 0); $('#readerView').scrollTop = 0;
 }
+// While reading, the text scrolls inside #readerView and the page itself never scrolls. Safari's toolbar then never
+// shrinks or grows, so the pinned Previous/Next bar stays in exactly the same place on short and long pages.
+const RV = () => $('#readerView');
 async function refreshLibrary() {
   const all = await Store.all('texts');
   S.texts = all.sort((a, b) => (b.opened || b.added) - (a.opened || a.added));
@@ -601,7 +604,8 @@ async function openText(id) {
 }
 function scrollToPara(pi) {
   const el = pi != null && $('#page').querySelector(`[data-p="${pi}"]`);
-  if (el && pi !== S.cur.pages[S.pageIdx][0]) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 70); else window.scrollTo(0, 0);
+  const sc = RV(); const top0 = sc.getBoundingClientRect().top;
+  if (el && pi !== S.cur.pages[S.pageIdx][0]) sc.scrollTop = el.getBoundingClientRect().top - top0 + sc.scrollTop - 14; else sc.scrollTop = 0;
 }
 function renderPage() {
   const t = S.cur; if (!t) return;
@@ -853,7 +857,7 @@ function renderMini() {
 }
 function keepSelVisible() {
   const sh = $('#sheet'); const el = $('#page').querySelectorAll('.w')[S.sel.a];
-  if (el) { const r = el.getBoundingClientRect(); const top = sh.getBoundingClientRect().top; if (r.bottom > top - 10) window.scrollBy({top: r.bottom - top + 40, behavior: 'smooth'}); }
+  if (el) { const r = el.getBoundingClientRect(); const top = sh.getBoundingClientRect().top; if (r.bottom > top - 10) RV().scrollBy({top: r.bottom - top + 40, behavior: 'smooth'}); }
 }
 function renderSheet() {
   if (!S.sel) return;
@@ -1298,7 +1302,7 @@ function wire() {
     if (e.target.id === 'pgSlider') { $('#pgNum').value = e.target.value; }
     if (e.target.id === 'findQ') { clearTimeout(findT); findT = setTimeout(() => findInBook(e.target.value), 250); }
   });
-  let scrT = null; window.addEventListener('scroll', () => { clearTimeout(scrT); scrT = setTimeout(onScrollSave, 400); }, {passive: true});
+  let scrT = null; document.addEventListener('scroll', () => { clearTimeout(scrT); scrT = setTimeout(onScrollSave, 400); }, {passive: true, capture: true});
   document.addEventListener('submit', e => {
     e.preventDefault();
     if (e.target.id === 'findForm') { findInBook($('#findQ').value); return; }

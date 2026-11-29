@@ -214,3 +214,9 @@ body.reading .pageNav{display:grid;grid-template-columns:minmax(0,260px) 7.5em m
 body.reading .pageNav span{width:7.5em}
 body.reading .pageNav button{white-space:nowrap;padding:6px 8px;min-width:0}
 body.reading .pageNav button:disabled{opacity:.35}
+/* reading: the screen is one fixed frame (top bar, text that scrolls inside, pinned page bar), so nothing moves when a page is short */
+html:has(body.reading){height:100%;overflow:hidden}
+body.reading{position:fixed;inset:0;height:100%;overflow:hidden;display:flex;flex-direction:column}
+body.reading #bar{position:relative;flex:none}
+body.reading #readerView{flex:1 1 auto;min-height:0;max-width:none;width:100%;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-left:max(16px,env(safe-area-inset-left,0px),calc((100% - 648px) / 2));padding-right:max(16px,env(safe-area-inset-right,0px),calc((100% - 648px) / 2))}
+body.reading .pageNav button:active{transform:none}
