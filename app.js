@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.5'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.6'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -722,12 +722,22 @@ async function quickTap(i) { // quick mode: one tap = known, tap again = not kno
   else { S.session.set(t.k, s); await setStatus(t.k, KNOWN); }
   refreshColours();
 }
+let lastTap = null;
+async function dblKnown(i, prev) {
+  if (dictBusy()) return;
+  const k = S.tokens[i].k; closeSheet();
+  if (S.tokens[i].name || isKnown(statusOf(k))) { refreshColours(); return; }
+  if (!S.session.has(k)) S.session.set(k, prev ? prev.s : 0);
+  await setStatus(k, KNOWN); refreshColours();
+  toast(`“${S.tokens[i].w}” marked known`, 'Undo', async () => { S.session.delete(k); await undoMark([k], [prev]); });
+}
 async function onTap(i) {
   if (dictBusy()) return;
   if (S.sel && S.sel.a === i && S.sel.b === i) { closeSheet(); return; }
   S.sel = {a: i, b: i}; markSel();
   const k = S.tokens[i].k;
   if (statusOf(k) === 0 && !S.tokens[i].name) { await setStatus(k, 1); refreshColours(); } // looked up = not known; Finish page will leave it blue
+  if (!S.sel || S.sel.a !== i) return; // a double-tap already handled this word
   renderSheet();
 }
 function phraseText() { return S.tokens.slice(S.sel.a, S.sel.b + 1).map(t => t.w).join(' '); }
@@ -1087,7 +1097,15 @@ function wire() {
       if (t.dataset.armed) { await Store.del('texts', t.dataset.del); return refreshLibrary(); }
       t.dataset.armed = '1'; t.textContent = 'Tap again to delete'; setTimeout(() => { if (t.isConnected) { delete t.dataset.armed; t.textContent = 'Delete'; } }, 3000); return;
     }
-    if (t.classList.contains('w')) { if (longFired) { longFired = false; return; } return S.settings.quick ? quickTap(+t.dataset.i) : onTap(+t.dataset.i); }
+    if (t.classList.contains('w')) {
+      if (longFired) { longFired = false; return; }
+      const i = +t.dataset.i; if (S.settings.quick) return quickTap(i);
+      // double-click / double-tap a word = mark it known (the first tap already opened it)
+      const now = Date.now();
+      if (lastTap && lastTap.i === i && now - lastTap.t < 400) { const lt = lastTap; lastTap = null; return dblKnown(i, lt.prev); }
+      const k0 = S.tokens[i] && S.tokens[i].k; lastTap = {i, t: now, prev: k0 && S.words.get(k0) ? {...S.words.get(k0)} : null};
+      return onTap(i);
+    }
     if (t.dataset.wk !== undefined) return wordSheet(t.dataset.wk, !!t.dataset.ph);
     if (t.dataset.gopara !== undefined) { closeModal(); return gotoPara(+t.dataset.gopara); }
     if (t.dataset.toc) return tocModal(t.dataset.toc);
