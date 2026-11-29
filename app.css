@@ -138,12 +138,12 @@ ul.toc mark{background:var(--l1);border-radius:3px}
 #doneBtn:disabled{opacity:.6}
 .appver{text-align:center;font-size:12px;color:var(--muted);margin:28px 0 4px}
 /* the meaning panel keeps one size, so it never jumps while you read or select */
-#sheet{height:55vh}
+#sheet{height:min(55vh,560px)}
 .phtr{background:var(--panel);border-radius:10px;padding:10px 12px;margin:6px 0 10px}
 .phtr .lbl{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:700}
 .phtr .big{font-size:18px;margin-top:2px}
 kbd{font:600 11px/1 system-ui,sans-serif;border:1px solid currentColor;border-radius:4px;padding:1px 4px;margin-left:4px;opacity:.6;vertical-align:1px}
-@media (hover:none){kbd{display:none}}
+@media (hover:none){body:not(.haskb) kbd{display:none}}
 .lvtabs{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 4px}
 .lvtabs button{flex:1 1 0;min-width:44px;padding:8px 4px;font-weight:600}
 .lvtabs button small{display:block;font-size:11px;font-weight:400;color:var(--muted)}
@@ -163,3 +163,4 @@ kbd{font:600 11px/1 system-ui,sans-serif;border:1px solid currentColor;border-ra
 button.stat{display:block;width:100%;text-align:left;border:1px solid var(--line);font:inherit;color:inherit;cursor:pointer;position:relative}
 button.stat:hover,button.stat:active{border-color:var(--accent)}
 .stat .go{position:absolute;right:14px;top:50%;transform:translateY(-50%);font-style:normal;font-size:14px;color:var(--accent);font-weight:600}
+body.sheetOpen #toast{bottom:calc(min(55vh,560px) + 12px)}
