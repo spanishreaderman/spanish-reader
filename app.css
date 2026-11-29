@@ -160,3 +160,6 @@ kbd{font:600 11px/1 system-ui,sans-serif;border:1px solid currentColor;border-ra
 .wlist .shb{background:var(--hard)}
 .wlist .from{font-size:12px;color:var(--accent);background:transparent;border:0;padding:2px 4px;max-width:34%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
 .wlist .from.gone{color:var(--muted);cursor:default}
+button.stat{display:block;width:100%;text-align:left;border:1px solid var(--line);font:inherit;color:inherit;cursor:pointer;position:relative}
+button.stat:hover,button.stat:active{border-color:var(--accent)}
+.stat .go{position:absolute;right:14px;top:50%;transform:translateY(-50%);font-style:normal;font-size:14px;color:var(--accent);font-weight:600}
