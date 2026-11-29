@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.15'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.16'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -833,8 +833,10 @@ function defsHtml(defs) {
   return '<ul class="defs">' + defs.map(p => p.slice(1).map(g => { const h = `<li${first ? ' class="gloss1"' : ''}><em>${esc(p[0])}</em>${esc(g)}</li>`; first = false; return h; }).join('')).join('') + '</ul>';
 }
 // The meaning panel is a slim bar docked at the bottom by default; tap it for the full panel. The choice is remembered.
-let sheetBig = false; try { sheetBig = localStorage.getItem('sheetBig') === '1'; } catch (e) {}
-function setSheetBig(on) { sheetBig = on; try { localStorage.setItem('sheetBig', on ? '1' : '0'); } catch (e) {} if (S.sel && !$('#readerView').hidden) renderSheet(); }
+// The full panel is only for the word you opened it on: the next word you tap is back in the slim bar.
+let sheetBigFor = ''; try { localStorage.removeItem('sheetBig'); } catch (e) {}
+const selId = () => S.sel ? S.sel.a + '-' + S.sel.b : '';
+function setSheetBig(on) { sheetBigFor = on ? selId() : ''; if (S.sel && !$('#readerView').hidden) renderSheet(); }
 function renderMini() {
   const sh = $('#sheet'); const one = S.sel.a === S.sel.b; const tok = S.tokens[S.sel.a];
   let k, gl, btns, isPhrase = !one;
@@ -861,7 +863,7 @@ function keepSelVisible() {
 }
 function renderSheet() {
   if (!S.sel) return;
-  if (!sheetBig) return renderMini();
+  if (!sheetBigFor || sheetBigFor !== selId()) return renderMini();
   const sh = $('#sheet'); const one = S.sel.a === S.sel.b; const tok = S.tokens[S.sel.a];
   sh.classList.remove('mini'); document.body.classList.remove('sheetMini');
   let body = '', k, isPhrase = !one, s;
