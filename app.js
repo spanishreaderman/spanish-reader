@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '1.7'; // raise with every release, together with VERSION in sw.js
+const VERSION = '1.8'; // raise with every release, together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -960,7 +960,6 @@ function toast(m, actLabel, fn, ms) {
 let longFired = false;
 function showQuick() {
   const b = $('#quickBtn'); if (b) { b.classList.toggle('on', S.settings.quick); b.setAttribute('aria-pressed', S.settings.quick); }
-  const n = $('#quickNote'); if (n) n.hidden = !S.settings.quick;
 }
 function wire() {
   const fi = $('#fileInput');
@@ -1002,7 +1001,7 @@ function wire() {
       case 'pgGo': { const n = +$('#pgNum').value; closeModal(); return gotoPage(Math.round(n) - 1); }
       case 'bulkBtn': return bulkKnown();
       case 'toastAct': $('#toast').hidden = true; if (toastFn) { const f = toastFn; toastFn = null; return f(); } return;
-      case 'quickBtn': S.settings.quick = !S.settings.quick; Store.put('meta', {k: 'settings', v: S.settings}); closeSheet(); return showQuick();
+      case 'quickBtn': S.settings.quick = !S.settings.quick; Store.put('meta', {k: 'settings', v: S.settings}); closeSheet(); toast(S.settings.quick ? 'Quick mark on: tap = known, hold = meaning' : 'Quick mark off'); return showQuick();
       case 'syncBtn': return syncModal();
       case 'syncNow': return Sync.run();
       case 'syncOff': if (t.dataset.armed) { Sync.token = ''; Sync.gistId = ''; Sync.last = 0; Sync.err = ''; await Sync.save(); Sync.show(); return syncModal(); } t.dataset.armed = '1'; t.textContent = 'Tap again to turn off'; return;
@@ -1063,7 +1062,9 @@ function wire() {
   // keyboard (Mac): Q toggles Quick mark while reading
   document.addEventListener('keydown', e => {
     if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName)) return;
-    if ((e.key === 'q' || e.key === 'Q') && !$('#readerView').hidden) { e.preventDefault(); const qb = $('#quickBtn'); if (qb) qb.click(); toast(S.settings.quick ? 'Quick mark on' : 'Quick mark off'); }
+    if ((e.key === 'q' || e.key === 'Q') && !$('#readerView').hidden) { e.preventDefault(); const qb = $('#quickBtn'); if (qb) qb.click(); }
+    // A: mark the word in the open meaning panel as known and close the panel
+    if ((e.key === 'a' || e.key === 'A') && !$('#readerView').hidden && !$('#sheet').hidden && !$('#sheet').dataset.phrase) { const kb = $('#sheet [data-st="' + KNOWN + '"]'); if (kb) { e.preventDefault(); kb.click(); closeSheet(); } }
   });
   // hold a word to translate it (useful in quick mode, where a tap marks it known)
   let lpT = null, lpX = 0, lpY = 0;
