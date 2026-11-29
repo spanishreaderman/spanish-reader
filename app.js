@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '1.8'; // raise with every release, together with VERSION in sw.js
+const VERSION = '1.9'; // raise with every release, together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -537,7 +537,7 @@ function markPhrases() {
   const T = S.tokens; const spans = $('#page').querySelectorAll('.w');
   for (let i = 0; i < T.length; i++) {
     let s = T[i].w.toLowerCase();
-    for (let j = i + 1; j < Math.min(T.length, i + 7) && T[j].p === T[i].p; j++) {
+    for (let j = i + 1; j < Math.min(T.length, i + 16) && T[j].p === T[i].p; j++) {
       s += ' ' + T[j].w.toLowerCase(); const r = S.phrases.get(s);
       if (r && r.s >= 1 && r.s <= 4) for (let x = i; x <= j; x++) spans[x].classList.add('ph');
     }
@@ -715,7 +715,7 @@ function renderSheet() {
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}" autocomplete="off">
    <div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
    <div class="note">${isPhrase ? 'Saved phrases are underlined wherever they appear.' : 'Words you tap turn yellow for this reading session. Words marked not known stay that way when you finish the page.'}</div>
-   <div class="row"><button id="extL">‹ Add word</button><button id="extR">Add word ›</button>${isPhrase ? '<button id="selReset">Single word</button>' : ''}</div>
+   ${isPhrase ? '<div class="sentence"><div class="es">' + esc(phraseText()) + '</div><div class="en" id="phEn"></div><div class="row"><button id="phTr">Translate phrase (online)</button></div></div>' : '<div class="note">To translate a phrase, drag across its words. On iPhone, hold a word for a moment, then drag.</div>'}
    <div class="sentence"><div class="es">${esc(sentenceAround(S.sel.a))}</div><div class="en" id="sentEn"></div><div class="row"><button id="sentTr">Translate sentence (online)</button><button id="sentSay">Listen</button></div></div>
   </div>`;
   sh.dataset.key = k; sh.dataset.phrase = isPhrase ? '1' : '';
@@ -1009,9 +1009,7 @@ function wire() {
       case 'say': { const sh = $('#sheet'); return speak(S.sel ? phraseText() : sh.dataset.key); }
       case 'sentSay': return speak(sentenceAround(S.sel.a));
       case 'sentTr': return translateOnline(sentenceAround(S.sel.a), $('#sentEn'));
-      case 'extL': if (S.sel.a > 0 && S.tokens[S.sel.a - 1].p === S.tokens[S.sel.a].p) S.sel.a--; markSel(); return renderSheet();
-      case 'extR': if (S.sel.b < S.tokens.length - 1 && S.tokens[S.sel.b + 1].p === S.tokens[S.sel.b].p && S.sel.b - S.sel.a < 7) S.sel.b++; markSel(); return renderSheet();
-      case 'selReset': S.sel.b = S.sel.a; markSel(); return renderSheet();
+      case 'phTr': return translateOnline(phraseText(), $('#phEn'));
       case 'forget': { const sh = $('#sheet'); await setStatus(sh.dataset.key, 0, !!sh.dataset.phrase); closeSheet(); return renderWords(); }
     }
     if (t.dataset.lemma) { // user picked which word this form belongs to
@@ -1066,14 +1064,38 @@ function wire() {
     // A: mark the word in the open meaning panel as known and close the panel
     if ((e.key === 'a' || e.key === 'A') && !$('#readerView').hidden && !$('#sheet').hidden && !$('#sheet').dataset.phrase) { const kb = $('#sheet [data-st="' + KNOWN + '"]'); if (kb) { e.preventDefault(); kb.click(); closeSheet(); } }
   });
-  // hold a word to translate it (useful in quick mode, where a tap marks it known)
-  let lpT = null, lpX = 0, lpY = 0;
+  // Select a phrase by dragging across words. Mouse: press and drag. Touch: hold a word, then drag.
+  // Holding a word without dragging opens its meaning (useful in Quick mark mode, where a tap marks it known).
+  let lpT = null, lpX = 0, lpY = 0, drag = null;
   const pg = $('#page');
-  pg.addEventListener('pointerdown', e => { const w = e.target.closest('.w'); if (!w) return; lpX = e.clientX; lpY = e.clientY; clearTimeout(lpT); longFired = false;
-    lpT = setTimeout(() => { longFired = true; onTap(+w.dataset.i); }, 480); });
-  const cancel = () => clearTimeout(lpT);
-  pg.addEventListener('pointerup', cancel); pg.addEventListener('pointercancel', cancel);
-  pg.addEventListener('pointermove', e => { if (Math.abs(e.clientX - lpX) + Math.abs(e.clientY - lpY) > 10) cancel(); });
+  const wordAt = (x, y) => { const el = document.elementFromPoint(x, y); const w = el && el.closest && el.closest('#page .w'); return w ? +w.dataset.i : null; };
+  const showDrag = () => { S.sel = {a: Math.min(drag.a, drag.cur), b: Math.max(drag.a, drag.cur)}; markSel(); };
+  pg.addEventListener('pointerdown', e => {
+    const w = e.target.closest('.w'); if (!w || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    lpX = e.clientX; lpY = e.clientY; clearTimeout(lpT); longFired = false;
+    drag = {a: +w.dataset.i, cur: +w.dataset.i, touch: e.pointerType !== 'mouse', active: false};
+    if (drag.touch) lpT = setTimeout(() => { if (!drag) return; drag.active = true; longFired = true; try { navigator.vibrate && navigator.vibrate(8); } catch (x) {} showDrag(); }, 380);
+  });
+  pg.addEventListener('pointermove', e => {
+    if (!drag) return;
+    if (!drag.active) {
+      if (Math.abs(e.clientX - lpX) + Math.abs(e.clientY - lpY) < 8) return;
+      if (drag.touch) { clearTimeout(lpT); drag = null; return; } // a finger moving straight away is scrolling
+      drag.active = true; longFired = true;
+    }
+    const i = wordAt(e.clientX, e.clientY);
+    if (i != null && S.tokens[i] && S.tokens[i].p === S.tokens[drag.a].p && Math.abs(i - drag.a) < 16 && i !== drag.cur) { drag.cur = i; showDrag(); }
+  });
+  const endDrag = () => {
+    clearTimeout(lpT); const d = drag; drag = null;
+    if (!d || !d.active) return;
+    const a = Math.min(d.a, d.cur), b = Math.max(d.a, d.cur);
+    if (a === b) { S.sel = null; onTap(a); } else { if (dictBusy()) return; S.sel = {a, b}; markSel(); renderSheet(); }
+  };
+  pg.addEventListener('pointerup', endDrag);
+  pg.addEventListener('pointercancel', () => { clearTimeout(lpT); if (drag && drag.active) endDrag(); drag = null; });
+  // while a touch selection is running, stop the page from scrolling
+  pg.addEventListener('touchmove', e => { if (drag && drag.active) e.preventDefault(); }, {passive: false});
   pg.addEventListener('contextmenu', e => e.preventDefault());
 }
 async function bulkKnown() {
