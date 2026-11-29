@@ -40,6 +40,16 @@
 "src": "https://www.gutenberg.org/ebooks/22065"
 },
 {
+"id": "caperucita",
+"level": "A2",
+"title": "Caperucita roja",
+"author": "Charles Perrault, Cuentos de hadas, 1883 (trad. Teodoro Baró)",
+"words": 637,
+"blurb": "Little Red Riding Hood. A girl, her grandmother and the wolf, with Perrault's rhyming moral at the end.",
+"note": "Spanish translation from 1883. Old accents were updated to modern spelling (vivia → vivía, á → a).",
+"src": "https://es.wikisource.org/wiki/Caperucita_Roja_(Perrault,_Baró_tr.)"
+},
+{
 "id": "bolondron",
 "level": "A2",
 "title": "Don Juan Bolondrón",
@@ -110,6 +120,16 @@
 "src": "https://www.gutenberg.org/ebooks/19898"
 },
 {
+"id": "gato-botas",
+"level": "B1",
+"title": "El gato con botas",
+"author": "Charles Perrault, Cuentos de hadas, 1883 (trad. Teodoro Baró)",
+"words": 1485,
+"blurb": "Puss in Boots. A miller's youngest son inherits only a cat, who wins him a castle and a princess.",
+"note": "Spanish translation from 1883. Old accents were updated to modern spelling (vivia → vivía, á → a). In this version the cat is called Maese Zapirón and his master the Marqués de la Chirimía.",
+"src": "https://es.wikisource.org/wiki/El_gato_con_botas_(Baró_tr.)"
+},
+{
 "id": "pescadito",
 "level": "B1",
 "title": "El pescadito encantado",
@@ -138,6 +158,16 @@
 "blurb": "A poor old couple wish for a child, even a tiny one. Chile's Tom Thumb.",
 "note": "Folk tale written down as it was told in Chile around 1910, so some words are Chilean and spoken.",
 "src": "https://www.gutenberg.org/ebooks/63424"
+},
+{
+"id": "cenicienta",
+"level": "B1",
+"title": "La Cenicienta",
+"author": "Charles Perrault, Cuentos de hadas, 1883 (trad. Teodoro Baró)",
+"words": 2123,
+"blurb": "Cinderella. The fairy godmother, the pumpkin coach, the ball and the glass slipper.",
+"note": "Spanish translation from 1883. Old accents were updated to modern spelling (vivia → vivía, á → a).",
+"src": "https://es.wikisource.org/wiki/La_Cenicienta_(Perrault,_Baró_tr.)"
 },
 {
 "id": "sapita",
@@ -188,6 +218,16 @@
 "blurb": "Three brothers spend the night in a giant's castle. Close to Perrault's Hop-o'-My-Thumb.",
 "note": "Folk tale written down as it was told in Chile around 1910, so some words are Chilean and spoken.",
 "src": "https://www.gutenberg.org/ebooks/63424"
+},
+{
+"id": "bella-durmiente",
+"level": "B1",
+"title": "La hermosa durmiente (La bella durmiente)",
+"author": "Charles Perrault, Cuentos de hadas, 1883 (trad. Teodoro Baró)",
+"words": 3275,
+"blurb": "Sleeping Beauty. A princess sleeps for a hundred years, and then must escape an ogre queen.",
+"note": "Spanish translation from 1883. Old accents were updated to modern spelling (vivia → vivía, á → a). Perrault's full version, which goes on past the wedding to the ogre queen.",
+"src": "https://es.wikisource.org/wiki/La_hermosa_durmiente"
 },
 {
 "id": "dos-ruisenores",
@@ -330,6 +370,16 @@
 "src": "https://www.gutenberg.org/ebooks/36558"
 },
 {
+"id": "patito-feo",
+"level": "B2",
+"title": "El patito feo",
+"author": "Hans Christian Andersen, Cuentos de Andersen, 1908 (trad. José Roca y Roca)",
+"words": 3926,
+"blurb": "The Ugly Duckling. A strange-looking duckling is chased from the farmyard and finally learns what he is.",
+"note": "Spanish translation from 1908. Old accents were updated to modern spelling (á → a).",
+"src": "https://es.wikisource.org/wiki/El_patito_feo"
+},
+{
 "id": "novela-tranvia",
 "level": "B2",
 "title": "La novela en el tranvía",
@@ -348,6 +398,26 @@
 "blurb": "A fisherman pulls up a copper jar with a genie inside. From the Thousand and One Nights.",
 "note": "From The Thousand and One Nights. Includes the stories told inside it, as Scheherazade tells them night by night.",
 "src": "https://www.gutenberg.org/ebooks/47287"
+},
+{
+"id": "ali-baba",
+"level": "B2",
+"title": "Alí Babá y los cuarenta ladrones",
+"author": "Las mil noches y una noche (trad. Vicente Blasco Ibáñez de la versión de J. C. Mardrus)",
+"words": 15636,
+"blurb": "Ali Baba and the Forty Thieves. \"Open, sesame!\", a cave of treasure and the clever slave girl Morgiana.",
+"note": "From The Thousand and One Nights, as Scheherazade tells it night by night.",
+"src": "https://es.wikisource.org/wiki/Las_mil_y_una_noches:820"
+},
+{
+"id": "aladino",
+"level": "B2",
+"title": "Aladino y la lámpara mágica",
+"author": "Las mil noches y una noche (trad. Vicente Blasco Ibáñez de la versión de J. C. Mardrus)",
+"words": 42609,
+"blurb": "Aladdin and the Magic Lamp. A lazy boy, a sorcerer, a genie and a princess. Long.",
+"note": "From The Thousand and One Nights, as Scheherazade tells it night by night. Long: about the length of a short novel.",
+"src": "https://es.wikisource.org/wiki/Las_mil_y_una_noches:699"
 },
 {
 "id": "marianela",
