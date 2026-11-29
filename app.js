@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.13'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.14'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -504,6 +504,7 @@ function show(view) {
   for (const v of ['libraryView', 'readerView', 'wordsView']) $('#' + v).hidden = v !== view;
   $('#backBtn').hidden = view === 'libraryView';
   $('#barRight').innerHTML = '';
+  document.body.classList.toggle('reading', view === 'readerView'); // page buttons are pinned to the bottom while reading
   closeSheet(); window.scrollTo(0, 0);
 }
 async function refreshLibrary() {
@@ -627,7 +628,7 @@ function renderPage() {
   const pg = $('#page'); pg.style.setProperty('--fs', S.settings.fs + 'px'); pg.innerHTML = html;
   markPhrases();
   const ch = chapterAt(t, a);
-  $('#pageNum').textContent = `Page ${S.pageIdx + 1} of ${t.pages.length} · ${Math.round(100 * S.pageIdx / t.pages.length)}%`;
+  $('#pageNum').textContent = `${S.pageIdx + 1} / ${t.pages.length} · ${Math.round(100 * S.pageIdx / t.pages.length)}%`;
   $('#chapNow').textContent = ch ? ch.title : '';
   $('#prevBtn').disabled = S.pageIdx === 0;
   $('#nextBtn').disabled = S.pageIdx >= t.pages.length - 1;
@@ -650,7 +651,7 @@ function newOnPage() { const ks = new Set(); for (const t of S.tokens) if (!t.na
 const dictWaiting = () => !Dict.ready && !Dict.failed;
 function dictBusy() { if (!dictWaiting()) return false; toast('The dictionary is still loading. Try again in a moment.'); return true; }
 function updateDoneBtn() {
-  const btn = $('#doneBtn');
+  const btn = $('#doneBtn'); if (!btn) return; // it lives in the ☰ menu
   if (dictWaiting()) { btn.textContent = 'Loading the dictionary…'; btn.disabled = true; return; }
   btn.disabled = false;
   const n = newOnPage().size; const last = S.pageIdx >= S.cur.pages.length - 1;
@@ -704,11 +705,12 @@ function tocModal(tab) {
   if (tab === 'bm') body = (t.marks || []).length ? `<ul class="toc">${t.marks.map((m, i) => `<li><button data-gopara="${m.p}"><span>${esc(snippet(t, m.p))}</span><small>p. ${pageOfPara(t, m.p) + 1}</small></button><button class="x" data-unmark="${i}" aria-label="Remove bookmark">✕</button></li>`).join('')}</ul>` : '<p class="note">No bookmarks yet. Tap 🔖 at the top of a page to bookmark it.</p>';
   if (tab === 'find') body = `<form id="findForm" class="form"><input id="findQ" type="search" placeholder="Find a word or phrase in this book" autocomplete="off" autocapitalize="off"></form><ul class="toc" id="findRes"></ul>`;
   modal(`<div class="sh-head"><div class="sh-word">${esc(t.title)}</div><button data-close aria-label="Close">✕</button></div>
+   <button id="doneBtn" class="primary wide"></button>
    <div class="where"><span>Page ${S.pageIdx + 1} of ${t.pages.length} · ${Math.round(100 * S.pageIdx / t.pages.length)}% read</span></div>
    <div class="jump"><input id="pgSlider" type="range" min="1" max="${t.pages.length}" value="${S.pageIdx + 1}" aria-label="Page"><input id="pgNum" type="number" inputmode="numeric" min="1" max="${t.pages.length}" value="${S.pageIdx + 1}" aria-label="Page number"><button id="pgGo" class="primary">Go</button></div>
    ${tabs}${body}
    <div class="row fsrow"><span class="note">Text size</span><button id="fsDown" aria-label="Smaller text">A−</button><button id="fsUp" aria-label="Larger text">A+</button></div>`);
-  $('#modal').dataset.tab = tab;
+  $('#modal').dataset.tab = tab; updateDoneBtn();
   if (tab === 'find') setTimeout(() => $('#findQ') && $('#findQ').focus(), 50);
 }
 function findInBook(q) {
@@ -851,7 +853,7 @@ function renderMini() {
 }
 function keepSelVisible() {
   const sh = $('#sheet'); const el = $('#page').querySelectorAll('.w')[S.sel.a];
-  if (el) { const r = el.getBoundingClientRect(); const top = window.innerHeight - sh.offsetHeight; if (r.bottom > top - 10) window.scrollBy({top: r.bottom - top + 40, behavior: 'smooth'}); }
+  if (el) { const r = el.getBoundingClientRect(); const top = sh.getBoundingClientRect().top; if (r.bottom > top - 10) window.scrollBy({top: r.bottom - top + 40, behavior: 'smooth'}); }
 }
 function renderSheet() {
   if (!S.sel) return;
@@ -1234,7 +1236,7 @@ function wire() {
       case 'backBtn': if (!$('#readerView').hidden) S.cur = null; show('libraryView'); return refreshLibrary();
       case 'prevBtn': return gotoPage(S.pageIdx - 1);
       case 'nextBtn': return gotoPage(S.pageIdx + 1);
-      case 'doneBtn': return finishPage();
+      case 'doneBtn': closeModal(); return finishPage();
       case 'fsUp': case 'fsDown': S.settings.fs = Math.max(15, Math.min(32, S.settings.fs + (t.id === 'fsUp' ? 2 : -2))); $('#page').style.setProperty('--fs', S.settings.fs + 'px'); toast('Text size ' + S.settings.fs); return Store.put('meta', {k: 'settings', v: S.settings});
       case 'statBtn':
       case 'wordsBtn': show('wordsView'); $('#barTitle').textContent = 'Your words'; return renderWords();

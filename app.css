@@ -195,3 +195,22 @@ body.sheetOpen #toast{bottom:calc(min(55vh,560px) + 12px)}
 .status+.row #hardBtn,.row>#hardBtn{width:100%}
 body.sheetOpen.sheetMini #readerView{padding-bottom:calc(40vh + 20px)}
 body.sheetOpen.sheetMini #toast{bottom:calc(150px + env(safe-area-inset-bottom,0px))}
+/* while reading, Previous / Next sit in a fixed bar at the bottom so they never move (fast repeated taps); the meaning panel docks just above it */
+body.reading{--navH:calc(56px + env(safe-area-inset-bottom,0px))}
+body.reading .pageNav{position:fixed;left:0;right:0;bottom:0;z-index:11;margin:0;background:var(--bg);border-top:1px solid var(--line);padding:6px max(12px,env(safe-area-inset-left,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-right,0px));box-sizing:border-box;height:var(--navH);justify-content:center}
+body.reading .pageNav button{flex:1 1 0;max-width:260px;min-height:44px;font-size:16px;font-weight:600;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body.reading .pageNav span{flex:0 1 auto;text-align:center;font-size:13px;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
+body.reading #readerView{padding-bottom:calc(var(--navH) + 24px)}
+body.reading #sheet{bottom:var(--navH);padding-bottom:10px;max-height:calc(55vh - 56px);box-shadow:0 -6px 24px rgba(0,0,0,.12)}
+body.reading #sheet:not(.mini){height:min(calc(55vh - 56px),560px)}
+body.reading #sheet.mini{padding-bottom:8px;max-height:40vh}
+body.reading.sheetOpen #readerView{padding-bottom:calc(58vh + 20px)}
+body.reading.sheetOpen.sheetMini #readerView{padding-bottom:calc(40vh + var(--navH) + 20px)}
+body.reading #toast{bottom:calc(var(--navH) + 12px)}
+body.reading.sheetOpen #toast{bottom:calc(min(55vh - 56px,560px) + var(--navH) + 12px)}
+body.reading.sheetOpen.sheetMini #toast{bottom:calc(var(--navH) + 130px)}
+#modal #doneBtn{margin:8px 0 4px}
+body.reading .pageNav{display:grid;grid-template-columns:minmax(0,260px) 7.5em minmax(0,260px)}
+body.reading .pageNav span{width:7.5em}
+body.reading .pageNav button{white-space:nowrap;padding:6px 8px;min-width:0}
+body.reading .pageNav button:disabled{opacity:.35}
