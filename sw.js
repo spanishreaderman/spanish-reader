@@ -1,7 +1,7 @@
 /* Offline support: everything the app needs is cached on first visit.
    Every release: raise VERSION here AND in app.js (shown in the app's footer): 0.2.0, 0.2.1, 0.2.2 ... Bump DATA only when files in data/ change,
    so phones don't re-download the 15 MB dictionary for every app update. */
-const VERSION = '0.2.15';
+const VERSION = '0.2.16';
 const V = 'lector-v' + VERSION;
 const DATA = 'lector-data-v1';
 const APP = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
