@@ -142,3 +142,5 @@ ul.toc mark{background:var(--l1);border-radius:3px}
 .phtr{background:var(--panel);border-radius:10px;padding:10px 12px;margin:6px 0 10px}
 .phtr .lbl{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:700}
 .phtr .big{font-size:18px;margin-top:2px}
+kbd{font:600 11px/1 system-ui,sans-serif;border:1px solid currentColor;border-radius:4px;padding:1px 4px;margin-left:4px;opacity:.6;vertical-align:1px}
+@media (hover:none){kbd{display:none}}

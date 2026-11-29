@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.2'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.3'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -620,6 +620,16 @@ function findInBook(q) {
   }
   out.innerHTML = hits.length ? hits.join('') + (hits.length >= 60 ? '<li class="note">Showing the first 60 matches.</li>' : '') : '<li class="note">Not found in this book.</li>';
 }
+// phrase selected: mark every word in it known at once (names and ignored words are left alone)
+async function knowEachWord() {
+  if (!S.sel || dictBusy()) return;
+  const ks = [...new Set(S.tokens.slice(S.sel.a, S.sel.b + 1).filter(x => !x.name).map(x => x.k))].filter(k => !isKnown(statusOf(k)) && statusOf(k) !== IGNORED);
+  const now = Date.now(); const prev = ks.map(k => S.words.get(k) ? {...S.words.get(k)} : null);
+  const recs = ks.map(k => { if (!S.session.has(k)) S.session.set(k, statusOf(k)); const r = S.words.get(k) || {k, t: ''}; r.s = KNOWN; r.d = now; S.words.set(k, r); return r; });
+  if (recs.length) { await Store.putMany('words', recs); Sync.soon(); }
+  closeSheet(); refreshColours();
+  toast(recs.length ? `${recs.length} word${recs.length > 1 ? 's' : ''} marked known` : 'You already know every word here', recs.length ? 'Undo' : undefined, recs.length ? async () => { ks.forEach(k => S.session.delete(k)); await undoMark(ks, prev); } : undefined);
+}
 async function undoMark(ks, prev) { // put words back exactly as they were before a bulk mark
   const now = Date.now(); const recs = ks.map((k, i) => { const r = prev[i] ? {...prev[i], d: now} : {k, s: 0, t: '', d: now}; S.words.set(k, r); return r; });
   await Store.putMany('words', recs); Sync.soon();
@@ -713,7 +723,9 @@ function renderSheet() {
    <div class="sh-head"><div class="sh-word">${esc(one ? tok.w : phraseText())}</div><button id="say" aria-label="Listen">Listen</button><button id="shClose" aria-label="Close">✕</button></div>
    ${body}
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}" autocomplete="off">
-   <div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
+   ${isPhrase
+    ? `<div class="status two" role="group" aria-label="Save"><button class="b1${s > 0 ? ' on' : ''}" data-st="1">${s > 0 ? '✓ Phrase saved' : 'Save phrase'} <kbd>P</kbd></button><button class="bk" id="knowEach">I know each word <kbd>A</kbd></button></div>${s > 0 ? '<div class="row"><button id="unsavePh">Remove saved phrase</button></div>' : ''}`
+    : `<div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}${v === KNOWN ? ' <kbd>A</kbd>' : ''}</button>`).join('')}</div>`}
    <div class="note">${isPhrase ? 'Saved phrases are underlined wherever they appear.' : 'Words you mark as known turn yellow for this reading session. Words you only look up stay blue.'}</div>
    ${isPhrase ? '' : '<div class="note">To translate a phrase, drag across its words. On iPhone, hold a word for a moment, then drag.</div>'}
    <div class="sentence"><div class="es">${esc(sentenceAround(S.sel.a))}</div><div class="en" id="sentEn"></div><div class="row"><button id="sentTr">Translate sentence (online)</button><button id="sentSay">Listen</button></div></div>
@@ -1059,6 +1071,8 @@ function wire() {
       case 'sentTr': return translateOnline(sentenceAround(S.sel.a), $('#sentEn'));
       case 'forget': { const sh = $('#sheet'); await setStatus(sh.dataset.key, 0, !!sh.dataset.phrase); closeSheet(); return renderWords(); }
     }
+    if (t.id === 'unsavePh') { const k = $('#sheet').dataset.key; await setStatus(k, 0, true); refreshColours(); return renderSheet(); }
+    if (t.id === 'knowEach') return knowEachWord();
     if (t.dataset.lemma) { // user picked which word this form belongs to
       const low = S.tokens[S.sel.a].w.toLowerCase().normalize('NFC'); S.lemmaPick.set(low, t.dataset.lemma); S.pickD.set(low, Date.now());
       await Store.put('meta', {k: 'lemmaPick', v: picksList()}); Sync.soon();
@@ -1110,7 +1124,11 @@ function wire() {
     if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName)) return;
     if ((e.key === 'q' || e.key === 'Q') && !$('#readerView').hidden) { e.preventDefault(); const qb = $('#quickBtn'); if (qb) qb.click(); }
     // A: mark the word in the open meaning panel as known and close the panel
-    if ((e.key === 'a' || e.key === 'A') && !$('#readerView').hidden && !$('#sheet').hidden && !$('#sheet').dataset.phrase) { const kb = $('#sheet [data-st="' + KNOWN + '"]'); if (kb) { e.preventDefault(); kb.click(); closeSheet(); } }
+    if ((e.key === 'a' || e.key === 'A') && !$('#readerView').hidden && !$('#sheet').hidden) {
+      if ($('#sheet').dataset.phrase) { e.preventDefault(); knowEachWord(); }
+      else { const kb = $('#sheet [data-st="' + KNOWN + '"]'); if (kb) { e.preventDefault(); kb.click(); closeSheet(); } }
+    }
+    if ((e.key === 'p' || e.key === 'P') && !$('#readerView').hidden && !$('#sheet').hidden && $('#sheet').dataset.phrase) { const pb = $('#sheet [data-st="1"]'); if (pb) { e.preventDefault(); pb.click(); } }
   });
   // Select a phrase by dragging across words. Mouse: press and drag. Touch: hold a word, then drag.
   // Holding a word without dragging opens its meaning (useful in Quick mark mode, where a tap marks it known).
