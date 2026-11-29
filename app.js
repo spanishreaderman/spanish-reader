@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.3'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.4'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -201,7 +201,7 @@ function upgradeText(t) { // books saved by older versions: clean text, chapter 
   t.page = pageOfPara(t, t.para || 0);
   return true;
 }
-async function addText(title, paras, source, chapters) {
+async function addText(title, paras, source, chapters, extra) {
   title = cleanText(title || 'Untitled').replace(/\s+/g, ' ').trim() || 'Untitled';
   const map = []; paras = splitLong(paras, map);
   if (chapters) chapters = chapters.map(c => ({title: cleanText(c.title).trim(), p: map[c.p] != null ? map[c.p] : paras.length}));
@@ -210,6 +210,7 @@ async function addText(title, paras, source, chapters) {
   const chs = (chapters && chapters.length ? chapters : chaptersFrom(paras)).filter(c => c.p < paras.length);
   const t = {k: id, title: title.slice(0, 140), source: source || '', added: Date.now(), paras, pages: paginate(paras), page: 0, para: 0, chapters: chs, marks: [], pv: 2};
   t.fp = fingerprint(t.title, paras);
+  if (extra) Object.assign(t, extra);
   const pr = S.progress.get(t.fp); if (pr) applyProgress(t, pr); // already reading this book on another device
   await Store.put('texts', t);
   await refreshLibrary();
@@ -465,10 +466,49 @@ function libProgress(t) { // the newest position, from this device or (through s
   if (pr && (pr.d || 0) > (t.pd || 0)) { const x = {...t}; applyProgress(x, pr); return x; }
   return t;
 }
+/* ---------------- starter shelf: public-domain Spanish stories by estimated level ---------------- */
+// shelf/index.json is the catalogue (cached for offline use); each story is fetched only when added, then lives in the library like any import
+const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+let SHELF = null, shelfLv = null;
+async function loadShelf() {
+  try { SHELF = await (await fetch('shelf/index.json')).json(); } catch (e) { SHELF = []; }
+  try { shelfLv = localStorage.getItem('shelfLv'); } catch (e) {}
+  if (!LEVELS.includes(shelfLv)) shelfLv = 'A1';
+  renderShelf();
+}
+function renderShelf() {
+  const box = $('#shelf'); if (!box || !SHELF) return;
+  if (!SHELF.length) { box.hidden = true; return; }
+  box.hidden = false;
+  const lvs = LEVELS.filter(l => SHELF.some(x => x.level === l));
+  if (!lvs.includes(shelfLv)) shelfLv = lvs[0];
+  $('#lvTabs').innerHTML = lvs.map(l => `<button data-lv="${l}" class="${l === shelfLv ? 'on' : ''}" aria-pressed="${l === shelfLv}">${l}<small>${SHELF.filter(x => x.level === l).length}</small></button>`).join('');
+  $('#shelfList').innerHTML = SHELF.filter(x => x.level === shelfLv).map(x => {
+    const have = S.texts.find(t => t.shelf === x.id);
+    const mins = Math.max(1, Math.round(x.words / 120));
+    const len = mins < 60 ? `about ${mins} min` : `about ${Math.round(mins / 60)} h`;
+    return `<li><div class="t"><b>${esc(x.title)}</b><span class="by">${esc(x.author)}</span><span class="bl">${esc(x.blurb)}</span><span>${x.words.toLocaleString()} words · ${len}${x.note ? ' · ' + esc(x.note) : ''} · <a href="${esc(x.src)}" target="_blank" rel="noopener">source</a></span></div>`
+      + (have ? `<button class="ghost" data-open="${esc(have.k)}">Open</button>` : `<button class="primary" data-shelf="${esc(x.id)}">Add</button>`) + '</li>';
+  }).join('');
+}
+async function addFromShelf(id, btn) {
+  const x = (SHELF || []).find(y => y.id === id); if (!x) return;
+  const have = S.texts.find(t => t.shelf === id); if (have) return openText(have.k);
+  btn.disabled = true; btn.textContent = 'Adding…';
+  try {
+    const r = await fetch('shelf/' + id + '.json'); if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    await addText(d.title, d.paras, 'Starter shelf · ' + x.level, null, {shelf: id, author: x.author, src: x.src});
+  } catch (e) {
+    btn.disabled = false; btn.textContent = 'Add';
+    toast(navigator.onLine === false ? 'Adding a story needs internet once. After that it works offline.' : 'Could not download this story. Try again in a moment.');
+  }
+}
 function renderLibrary() {
   $('#barTitle').textContent = 'Lector';
   const c = counts();
   $('#stats').innerHTML = `<div class="stat known"><b>${(c.known + c.phrases).toLocaleString()}</b><span>Known words and phrases</span></div>`;
+  renderShelf();
   const ul = $('#libList'); const cont = $('#continue');
   if (!S.texts.length) { ul.innerHTML = '<li class="note">Nothing here yet. Import a PDF, EPUB or web page above.</li>'; cont.hidden = true; return; }
   const last = S.texts.find(t => t.opened && !t.done);
@@ -726,8 +766,7 @@ function renderSheet() {
    ${isPhrase
     ? `<div class="status two" role="group" aria-label="Save"><button class="b1${s > 0 ? ' on' : ''}" data-st="1">${s > 0 ? '✓ Phrase saved' : 'Save phrase'} <kbd>P</kbd></button><button class="bk" id="knowEach">I know each word <kbd>A</kbd></button></div>${s > 0 ? '<div class="row"><button id="unsavePh">Remove saved phrase</button></div>' : ''}`
     : `<div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}${v === KNOWN ? ' <kbd>A</kbd>' : ''}</button>`).join('')}</div>`}
-   <div class="note">${isPhrase ? 'Saved phrases are underlined wherever they appear.' : 'Words you mark as known turn yellow for this reading session. Words you only look up stay blue.'}</div>
-   ${isPhrase ? '' : '<div class="note">To translate a phrase, drag across its words. On iPhone, hold a word for a moment, then drag.</div>'}
+   ${isPhrase ? '<div class="note">Saved phrases are underlined wherever they appear.</div>' : ''}
    <div class="sentence"><div class="es">${esc(sentenceAround(S.sel.a))}</div><div class="en" id="sentEn"></div><div class="row"><button id="sentTr">Translate sentence (online)</button><button id="sentSay">Listen</button></div></div>
   </div>`;
   sh.dataset.key = k; sh.dataset.phrase = isPhrase ? '1' : '';
@@ -1035,6 +1074,8 @@ function wire() {
       if (kind === 'web') return modal(`<div class="sh-head"><div class="sh-word">Import a web page</div><button data-close>✕</button></div><form id="webForm" class="form"><label for="webUrl">Page address</label><input id="webUrl" type="url" inputmode="url" placeholder="https://elpais.com/…" required autocapitalize="off"><p class="note">Needs internet while importing. After that the article is saved for offline reading.</p><button class="primary wide">Import</button></form>`);
       if (kind === 'paste') return modal(`<div class="sh-head"><div class="sh-word">Paste text</div><button data-close>✕</button></div><form id="pasteForm" class="form"><label for="pTitle">Title</label><input id="pTitle" placeholder="My article"><label for="pText">Spanish text</label><textarea id="pText" rows="9" required></textarea><button class="primary wide" style="margin-top:10px">Add to library</button></form>`);
     }
+    if (t.dataset.shelf) return addFromShelf(t.dataset.shelf, t);
+    if (t.dataset.lv) { shelfLv = t.dataset.lv; try { localStorage.setItem('shelfLv', shelfLv); } catch (e) {} return renderShelf(); }
     if (t.dataset.open) return openText(t.dataset.open);
     if (t.dataset.del) {
       if (t.dataset.armed) { await Store.del('texts', t.dataset.del); return refreshLibrary(); }
@@ -1193,6 +1234,7 @@ async function boot() {
   $('#appVer').textContent = 'Lector v' + VERSION;
   wire();
   await refreshLibrary();
+  loadShelf();
   Sync.show();
   if (Sync.on()) Sync.run();
   window.addEventListener('online', () => Sync.soon(500));
