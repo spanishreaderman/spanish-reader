@@ -48,6 +48,7 @@
 </main>
 
 <main id="readerView" class="view" hidden>
+  <p id="quickNote" class="quicknote" hidden>Quick mark is on. Tap a word to mark it known, tap again to undo. Hold a word to see its meaning.</p>
   <article id="page" class="page" lang="es"></article>
   <div class="pageNav">
     <button id="prevBtn" class="ghost">‹ Previous</button>
@@ -61,9 +62,8 @@
   <div class="filters">
     <input id="wordSearch" type="search" placeholder="Search your words" autocomplete="off" autocapitalize="off">
     <select id="wordFilter">
-      <option value="learning">Learning (1 to 4)</option>
+      <option value="learning">Not known yet</option>
       <option value="known">Known</option>
-      <option value="ignored">Ignored</option>
       <option value="phrases">Phrases</option>
     </select>
   </div>

@@ -3,7 +3,8 @@
 'use strict';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const KNOWN = 5, IGNORED = 9;
+const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
+const isKnown = s => s === KNOWN || s === IGNORED;
 const WORD_RE = /[\p{L}\p{M}]+(?:['’\-][\p{L}\p{M}]+)*/gu;
 
 /* ---------------- storage (IndexedDB, with in-memory fallback) ---------------- */
@@ -38,7 +39,7 @@ const S = {
   words: new Map(),    // lemma -> {k, s, t, d}
   phrases: new Map(),  // phrase -> {k, s, t, d}
   lemmaPick: new Map(),// surface form -> chosen lemma
-  settings: {fs: 21, autoLearn: true},
+  settings: {fs: 21, quick: false},
   texts: [],           // metadata list
   cur: null,           // open text
   pageIdx: 0, tokens: [], sel: null
@@ -53,7 +54,7 @@ async function loadDict() {
   try {
     const [d, f, r] = await Promise.all(['data/dict.json', 'data/forms.json', 'data/freq.json'].map(u => fetch(u).then(x => { if (!x.ok) throw new Error(u + ' ' + x.status); return x.json(); })));
     if (bar()) bar().style.width = '30%';
-    Dict.dict = d; r.forEach((w, i) => { if (!Dict.rank.has(w)) Dict.rank.set(w, i); });
+    Dict.dict = d; r.forEach((w, i) => { if (!Dict.rank.has(w)) Dict.rank.set(w, i); }); Dict.freqList = [...Dict.rank.keys()].filter(w => /^\p{Ll}+$/u.test(w));
     const entries = Object.entries(f); const N = entries.length;
     for (let i = 0; i < N; i++) {
       const [lemma, enc] = entries[i];
@@ -272,12 +273,12 @@ async function refreshLibrary() {
 function counts() {
   let known = 0, learning = 0;
   for (const r of S.words.values()) { if (r.s === KNOWN) known++; else if (r.s >= 1 && r.s <= 4) learning++; }
-  return {known, learning, phrases: [...S.phrases.values()].filter(p => p.s >= 1 && p.s <= 4).length};
+  return {known, learning, phrases: [...S.phrases.values()].filter(p => p.s > 0).length};
 }
 function renderLibrary() {
   $('#barTitle').textContent = 'Lector';
   const c = counts();
-  $('#stats').innerHTML = `<div class="stat known"><b>${c.known.toLocaleString()}</b><span>Known words</span></div><div class="stat"><b>${c.learning.toLocaleString()}</b><span>Learning</span></div><div class="stat"><b>${c.phrases.toLocaleString()}</b><span>Phrases</span></div>`;
+  $('#stats').innerHTML = `<div class="stat known"><b>${c.known.toLocaleString()}</b><span>Known words</span></div><div class="stat"><b>${c.learning.toLocaleString()}</b><span>Not known yet</span></div><div class="stat"><b>${c.phrases.toLocaleString()}</b><span>Phrases</span></div>`;
   const ul = $('#libList');
   if (!S.texts.length) { ul.innerHTML = '<li class="note">Nothing here yet. Import a PDF, EPUB or web page above.</li>'; return; }
   ul.innerHTML = S.texts.map(t => {
@@ -292,8 +293,8 @@ async function openText(id) {
   t.opened = Date.now(); Store.put('texts', t);
   show('readerView');
   $('#barTitle').textContent = t.title;
-  $('#barRight').innerHTML = '<button id="fsDown" aria-label="Smaller text">A−</button><button id="fsUp" aria-label="Larger text">A+</button>';
-  renderPage();
+  $('#barRight').innerHTML = '<button id="quickBtn" aria-pressed="false">Quick ✓</button><button id="fsDown" aria-label="Smaller text">A−</button><button id="fsUp" aria-label="Larger text">A+</button>';
+  renderPage(); showQuick();
 }
 function renderPage() {
   const t = S.cur; if (!t) return;
@@ -304,9 +305,12 @@ function renderPage() {
     let last = 0, inner = '';
     for (const m of p.matchAll(WORD_RE)) {
       inner += esc(p.slice(last, m.index));
-      const i = toks.length; const k = keyFor(m[0]); const s = statusOf(k);
-      toks.push({w: m[0], k, p: pi, o: m.index});
-      inner += `<span class="w${s === KNOWN || s === IGNORED ? '' : ' s' + s}" data-i="${i}">${esc(m[0])}</span>`;
+      const i = toks.length; const k = keyFor(m[0]);
+      // a capitalised word in the middle of a sentence is almost always a name: leave it uncoloured
+      const before = p.slice(0, m.index).replace(/[\s«"“‘(—–-]+$/, '');
+      const name = /^\p{Lu}/u.test(m[0]) && before !== '' && !/[.!?¡¿…:;]$/.test(before);
+      toks.push({w: m[0], k, p: pi, o: m.index, name});
+      inner += `<span class="w${cls(k, name)}" data-i="${i}">${esc(m[0])}</span>`;
       last = m.index + m[0].length;
     }
     inner += esc(p.slice(last));
@@ -331,30 +335,42 @@ function markPhrases() {
     }
   }
 }
-function newOnPage() { const ks = new Set(); for (const t of S.tokens) if (statusOf(t.k) === 0) ks.add(t.k); return ks; }
+function cls(k, name) { const s = statusOf(k); if (isKnown(s)) return ''; if (s === 0) return name ? '' : ' s0'; return ' sl'; }
+function newOnPage() { const ks = new Set(); for (const t of S.tokens) if (!t.name && statusOf(t.k) === 0) ks.add(t.k); return ks; }
 function updateDoneBtn() {
   const n = newOnPage().size; const last = S.pageIdx >= S.cur.pages.length - 1;
   $('#doneBtn').textContent = n ? `Finish page: mark ${n} blue word${n > 1 ? 's' : ''} as known${last ? '' : ' and go on'}` : (last ? 'Finish book' : 'Next page ›');
 }
 function refreshColours() {
   const spans = $('#page').querySelectorAll('.w');
-  S.tokens.forEach((t, i) => { const s = statusOf(t.k); const el = spans[i]; el.classList.remove('s0','s1','s2','s3','s4','ph'); if (s >= 0 && s <= 4) el.classList.add('s' + s); });
+  S.tokens.forEach((t, i) => { const el = spans[i]; el.classList.remove('s0','sl','ph'); const c = cls(t.k, t.name).trim(); if (c) el.classList.add(c); });
   markPhrases(); if (S.sel) markSel(); updateDoneBtn();
 }
 async function gotoPage(i) {
   const t = S.cur; S.pageIdx = Math.max(0, Math.min(t.pages.length - 1, i)); t.page = S.pageIdx;
   await Store.put('texts', t); closeSheet(); renderPage(); window.scrollTo(0, 0);
 }
+async function undoMark(ks, prev) { // put words back exactly as they were before a bulk mark
+  const now = Date.now(); const recs = ks.map((k, i) => { const r = prev[i] ? {...prev[i], d: now} : {k, s: 0, t: '', d: now}; S.words.set(k, r); return r; });
+  await Store.putMany('words', recs); Sync.soon();
+  if (S.cur && !$('#readerView').hidden) refreshColours(); if (!$('#wordsView').hidden) renderWords(); if (!$('#libraryView').hidden) renderLibrary();
+  toast('Undone');
+}
 async function finishPage() {
   const ks = [...newOnPage()];
-  const now = Date.now(); const recs = ks.map(k => { const r = S.words.get(k) || {k, t: ''}; r.s = KNOWN; r.d = now; S.words.set(k, r); return r; });
+  const now = Date.now(); const prev = ks.map(k => S.words.get(k) ? {...S.words.get(k)} : null);
+  const recs = ks.map(k => { const r = S.words.get(k) || {k, t: ''}; r.s = KNOWN; r.d = now; S.words.set(k, r); return r; });
+  const fromPage = S.pageIdx;
   if (recs.length) { await Store.putMany('words', recs); Sync.soon(); }
   const t = S.cur; const uniq = new Set(S.tokens.map(x => x.k));
   let kn = 0; uniq.forEach(k => { if (statusOf(k) === KNOWN || statusOf(k) === IGNORED) kn++; });
   t.knownPct = Math.round(100 * kn / Math.max(1, uniq.size));
-  if (recs.length) toast(`${recs.length} word${recs.length > 1 ? 's' : ''} added to Known`);
+  const last = S.pageIdx >= t.pages.length - 1;
+  if (recs.length) toast(`${last ? 'Finished! ' : ''}${recs.length} word${recs.length > 1 ? 's' : ''} marked known`, 'Undo', async () => {
+    await undoMark(ks, prev); if (S.cur === t) gotoPage(fromPage);
+  });
   if (S.pageIdx < t.pages.length - 1) gotoPage(S.pageIdx + 1);
-  else { t.done = true; await Store.put('texts', t); refreshColours(); toast('Finished. ¡Bien hecho!'); }
+  else { t.done = true; await Store.put('texts', t); refreshColours(); if (!recs.length) toast('Finished. ¡Bien hecho!'); }
 }
 
 /* ---------------- selection & the translation sheet ---------------- */
@@ -369,11 +385,15 @@ function sentenceAround(i) {
   for (const s of sents) { if (off < pos + s.length) return s.trim(); pos += s.length; }
   return para;
 }
+async function quickTap(i) { // quick mode: one tap = known, tap again = not known
+  const t = S.tokens[i]; const s = statusOf(t.k);
+  await setStatus(t.k, isKnown(s) || (s === 0 && t.name) ? 1 : KNOWN); refreshColours();
+}
 async function onTap(i) {
   if (S.sel && S.sel.a === i && S.sel.b === i) { closeSheet(); return; }
   S.sel = {a: i, b: i}; markSel();
   const k = S.tokens[i].k;
-  if (S.settings.autoLearn && statusOf(k) === 0) { await setStatus(k, 1); refreshColours(); }
+  if (statusOf(k) === 0 && !S.tokens[i].name) { await setStatus(k, 1); refreshColours(); } // looked up = not known; Finish page will leave it blue
   renderSheet();
 }
 function phraseText() { return S.tokens.slice(S.sel.a, S.sel.b + 1).map(t => t.w).join(' '); }
@@ -407,13 +427,13 @@ function renderSheet() {
       : '<div class="note">Word by word:</div><ul class="defs">' + words.map(w => { const kk = keyFor(w); return `<li><b>${esc(w)}</b> ${esc(shortGloss(kk) || '?')}</li>`; }).join('') + '</ul>';
   }
   const rec = (isPhrase ? S.phrases : S.words).get(k);
-  const levels = [[1,'1','b1'],[2,'2','b2'],[3,'3','b3'],[4,'4','b4'],[KNOWN,'✓','bk'],[IGNORED,'Ignore','']];
+  const levels = isPhrase ? [[1, 'Save phrase', 'b1', s > 0], [0, 'Not saved', '', s === 0]] : [[KNOWN, '✓ I know it', 'bk', isKnown(s)], [1, 'Not known yet', 'b1', !isKnown(s)]];
   sh.innerHTML = `<div>
    <div class="sh-head"><div class="sh-word">${esc(one ? tok.w : phraseText())}</div><button id="say" aria-label="Listen">Listen</button><button id="shClose" aria-label="Close">✕</button></div>
    ${body}
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}" autocomplete="off">
-   <div class="status" role="group" aria-label="How well do you know it">${levels.map(([v, l, c]) => `<button class="${c}${s === v ? ' on' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
-   <div class="note">${isPhrase ? (s ? 'Saved phrase. ' : 'Pick a level to save this phrase. ') : ''}1 = new to you, 4 = almost there, ✓ = known.</div>
+   <div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
+   <div class="note">${isPhrase ? 'Saved phrases are underlined wherever they appear.' : 'Words you look up stay blue when you finish the page.'}</div>
    <div class="row"><button id="extL">‹ Add word</button><button id="extR">Add word ›</button>${isPhrase ? '<button id="selReset">Single word</button>' : ''}</div>
    <div class="sentence"><div class="es">${esc(sentenceAround(S.sel.a))}</div><div class="en" id="sentEn"></div><div class="row"><button id="sentTr">Translate sentence (online)</button><button id="sentSay">Listen</button></div></div>
   </div>`;
@@ -447,10 +467,10 @@ async function translateOnline(text, out) {
 function renderWords() {
   const f = $('#wordFilter').value; const q = $('#wordSearch').value.trim().toLowerCase();
   const src = f === 'phrases' ? [...S.phrases.values()] : [...S.words.values()];
-  const keep = r => f === 'phrases' ? r.s > 0 : f === 'known' ? r.s === KNOWN : f === 'ignored' ? r.s === IGNORED : r.s >= 1 && r.s <= 4;
+  const keep = r => f === 'phrases' ? r.s > 0 : f === 'known' ? isKnown(r.s) : r.s >= 1 && r.s <= 4;
   const list = src.filter(r => keep(r) && (!q || r.k.includes(q))).sort((a, b) => (b.d || 0) - (a.d || 0));
-  const lab = s => s === KNOWN ? '✓ known' : s === IGNORED ? 'ignored' : 'level ' + s;
-  const cls = s => s >= 1 && s <= 4 ? 's' + s : '';
+  const lab = s => f === 'phrases' ? 'saved' : isKnown(s) ? '✓ known' : 'not known';
+  const cls = s => s >= 1 && s <= 4 ? 'sl' : '';
   $('#wordList').innerHTML = list.slice(0, 400).map(r => `<li><span class="k" data-wk="${esc(r.k)}" data-ph="${f === 'phrases' ? 1 : ''}">${esc(r.k)}</span><span class="g">${esc(r.t || (f === 'phrases' ? (lookupPhrase(r.k.split(' ')) || {defs: [['', '']]}).defs[0][1] : shortGloss(r.k)))}</span><span class="b ${cls(r.s)}">${lab(r.s)}</span></li>`).join('')
     + (list.length > 400 ? `<li class="note">and ${list.length - 400} more. Search to find one.</li>` : '')
     + (!list.length ? '<li class="note">No words here yet.</li>' : '');
@@ -461,7 +481,7 @@ function wordSheet(k, isPhrase) {
   const sh = $('#sheet');
   sh.innerHTML = `<div><div class="sh-head"><div class="sh-word">${esc(k)}</div><button id="say">Listen</button><button id="shClose">✕</button></div>${defsHtml(defs)}
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}">
-   <div class="status">${[[1,'1','b1'],[2,'2','b2'],[3,'3','b3'],[4,'4','b4'],[KNOWN,'✓','bk'],[IGNORED,'Ignore','']].map(([v,l,c]) => `<button class="${c}${s === v ? ' on' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
+   <div class="status two">${(isPhrase ? [[1, 'Save phrase', 'b1', s > 0], [0, 'Not saved', '', s === 0]] : [[KNOWN, '✓ I know it', 'bk', isKnown(s)], [1, 'Not known yet', 'b1', !isKnown(s)]]).map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
    <div class="row"><button id="forget">Reset to new</button></div></div>`;
   sh.dataset.key = k; sh.dataset.phrase = isPhrase ? '1' : ''; sh.hidden = false;
 }
@@ -481,7 +501,7 @@ async function runImport(fn) {
 function backupModal() {
   const c = counts();
   modal(`<div class="sh-head"><div class="sh-word">Back up your words</div><button data-close>✕</button></div>
-  <p class="note">Your ${c.known} known words, ${c.learning} learning words and saved phrases live only on this device. Save a backup file now and then (to Files or iCloud Drive) so you never lose them.</p>
+  <p class="note">Your ${c.known} known words, ${c.learning} not-known words and saved phrases live only on this device. Save a backup file now and then (to Files or iCloud Drive) so you never lose them.</p>
   <div class="row"><button id="expBtn" class="primary">Save backup file</button><button id="impBtn">Restore from file</button></div>
   <input type="file" id="restoreInput" accept=".json,application/json" hidden>
   <p id="bkMsg" class="note"></p>`);
@@ -593,7 +613,7 @@ const Sync = {
 const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Lector%20sync';
 function syncModal() {
   if (!Sync.on()) return modal(`<div class="sh-head"><div class="sh-word">Sync your words</div><button data-close>✕</button></div>
-  <p class="note">Keep your known and learning words the same on your iPhone and your Mac. They are stored in a private file on your GitHub account. Do this once on each device.</p>
+  <p class="note">Keep your known words the same on your iPhone and your Mac. They are stored in a private file on your GitHub account. Do this once on each device.</p>
   <ol class="steps">
    <li><a href="${TOKEN_URL}" target="_blank" rel="noopener">Open GitHub to make a sync code</a>. Sign in if asked.</li>
    <li>Set <b>Expiration</b> to <b>No expiration</b>. Leave only <b>gist</b> ticked. Tap <b>Generate token</b> at the bottom.</li>
@@ -609,9 +629,18 @@ function syncModal() {
 }
 
 /* ---------------- toast ---------------- */
-let toastT; function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2600); }
+let toastT, toastFn;
+function toast(m, actLabel, fn) {
+  const t = $('#toast'); t.innerHTML = esc(m) + (actLabel ? ` <button id="toastAct">${esc(actLabel)}</button>` : ''); t.hidden = false; toastFn = fn || null;
+  clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, actLabel ? 7000 : 2600);
+}
 
 /* ---------------- events ---------------- */
+let longFired = false;
+function showQuick() {
+  const b = $('#quickBtn'); if (b) { b.classList.toggle('on', S.settings.quick); b.setAttribute('aria-pressed', S.settings.quick); }
+  const n = $('#quickNote'); if (n) n.hidden = !S.settings.quick;
+}
 function wire() {
   const fi = $('#fileInput');
   document.addEventListener('click', async e => {
@@ -631,7 +660,7 @@ function wire() {
       if (t.dataset.armed) { await Store.del('texts', t.dataset.del); return refreshLibrary(); }
       t.dataset.armed = '1'; t.textContent = 'Tap again to delete'; setTimeout(() => { if (t.isConnected) { delete t.dataset.armed; t.textContent = 'Delete'; } }, 3000); return;
     }
-    if (t.classList.contains('w')) return onTap(+t.dataset.i);
+    if (t.classList.contains('w')) { if (longFired) { longFired = false; return; } return S.settings.quick ? quickTap(+t.dataset.i) : onTap(+t.dataset.i); }
     if (t.dataset.wk !== undefined) return wordSheet(t.dataset.wk, !!t.dataset.ph);
     switch (t.id) {
       case 'backBtn': if (!$('#readerView').hidden) S.cur = null; show('libraryView'); return refreshLibrary();
@@ -644,6 +673,8 @@ function wire() {
       case 'expBtn': return exportBackup();
       case 'impBtn': return $('#restoreInput').click();
       case 'bulkBtn': return bulkKnown();
+      case 'toastAct': $('#toast').hidden = true; if (toastFn) { const f = toastFn; toastFn = null; return f(); } return;
+      case 'quickBtn': S.settings.quick = !S.settings.quick; Store.put('meta', {k: 'settings', v: S.settings}); closeSheet(); return showQuick();
       case 'syncBtn': return syncModal();
       case 'syncNow': return Sync.run();
       case 'syncOff': if (t.dataset.armed) { Sync.token = ''; Sync.gistId = ''; Sync.last = 0; Sync.err = ''; await Sync.save(); Sync.show(); return syncModal(); } t.dataset.armed = '1'; t.textContent = 'Tap again to turn off'; return;
@@ -665,7 +696,7 @@ function wire() {
     if (t.dataset.st) {
       const sh = $('#sheet'); const k = sh.dataset.key; const ph = !!sh.dataset.phrase; const v = +t.dataset.st;
       await setStatus(k, v, ph);
-      if (!$('#readerView').hidden) { refreshColours(); if (v === KNOWN || v === IGNORED) { closeSheet(); } else renderSheet(); }
+      if (!$('#readerView').hidden) { refreshColours(); if (isKnown(v)) { closeSheet(); } else renderSheet(); }
       else { renderWords(); wordSheet(k, ph); }
       return;
     }
@@ -694,6 +725,15 @@ function wire() {
     if (e.target.id === 'pasteForm') { const ti = $('#pTitle').value.trim(), tx = $('#pText').value; runImport(() => importPlain(ti || tx.trim().split(/\s+/).slice(0, 6).join(' '), tx, 'Pasted')); }
   });
   $('#scrim').addEventListener('click', closeModal);
+  // hold a word to translate it (useful in quick mode, where a tap marks it known)
+  let lpT = null, lpX = 0, lpY = 0;
+  const pg = $('#page');
+  pg.addEventListener('pointerdown', e => { const w = e.target.closest('.w'); if (!w) return; lpX = e.clientX; lpY = e.clientY; clearTimeout(lpT); longFired = false;
+    lpT = setTimeout(() => { longFired = true; onTap(+w.dataset.i); }, 480); });
+  const cancel = () => clearTimeout(lpT);
+  pg.addEventListener('pointerup', cancel); pg.addEventListener('pointercancel', cancel);
+  pg.addEventListener('pointermove', e => { if (Math.abs(e.clientX - lpX) + Math.abs(e.clientY - lpY) > 10) cancel(); });
+  pg.addEventListener('contextmenu', e => e.preventDefault());
 }
 async function bulkKnown() {
   const ws = $('#bulkText').value.split(/[\s,;]+/).map(w => w.trim()).filter(w => /\p{L}/u.test(w));

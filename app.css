@@ -53,7 +53,7 @@ h2{font-size:15px;color:var(--muted);font-weight:600;margin:24px 0 10px}
 .page p{margin:0 0 1em}
 .page h3{font-size:1.15em;margin:1.2em 0 .6em}
 .w{border-radius:4px;padding:1px 1px;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.s0{background:var(--new)}.s1{background:var(--l1)}.s2{background:var(--l2)}.s3{background:var(--l3)}.s4{background:var(--l4)}
+.s0{background:var(--new)}.sl{background:var(--new);box-shadow:inset 0 -2px 0 var(--accent)}
 .ph{text-decoration:underline 2px var(--phrase);text-underline-offset:4px}
 .sel{outline:2px solid var(--sel);outline-offset:1px}
 .pageNav{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0}
@@ -74,9 +74,10 @@ h2{font-size:15px;color:var(--muted);font-weight:600;margin:24px 0 10px}
 .defs em{font-style:normal;font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:0 5px;margin-right:6px}
 .gloss1{font-size:19px;font-weight:600}
 .status{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:12px 0 8px}
+.status.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .status button{padding:6px 0;font-weight:600;font-size:15px}
 .status button.on{outline:3px solid var(--accent);outline-offset:-1px}
-.status .b1{background:var(--l1)}.status .b2{background:var(--l2)}.status .b3{background:var(--l3)}.status .b4{background:var(--l4)}
+.status .b1{background:var(--new)}
 .status .bk{color:var(--ok)}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .row button{flex:1 1 auto}
@@ -99,3 +100,10 @@ h2{font-size:15px;color:var(--muted);font-weight:600;margin:24px 0 10px}
 .progressbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
 @media(max-width:400px){.importBtns button{flex:1 1 45%}.stat b{font-size:24px}}
 @media(prefers-reduced-motion:reduce){.progressbar i{transition:none}}
+#barRight button.on{background:#ffd76a;color:#1b1f24;border-color:#ffd76a}
+.quicknote{background:var(--panel);border-left:4px solid #ffd76a;border-radius:8px;padding:8px 12px;font-size:14px;margin:0 0 12px}
+#toast{display:flex;align-items:center;gap:12px}
+#toast[hidden]{display:none}
+#toast button{background:transparent;color:#7db4ff;border:0;font-weight:700;min-height:36px;padding:4px 6px}
+.common h2{margin-top:16px}
+.common .row button{flex:1 1 20%}
