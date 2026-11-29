@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.4'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.5'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -149,7 +149,11 @@ function shortGloss(k) {
 async function setStatus(k, s, isPhrase) {
   const map = isPhrase ? S.phrases : S.words; const store = isPhrase ? 'phrases' : 'words';
   // status 0 is kept as a dated record so a reset also reaches your other devices
-  const r = map.get(k) || {k, t: ''}; r.s = s; r.d = Date.now(); map.set(k, r); await Store.put(store, r); Sync.soon();
+  const r = map.get(k) || {k, t: ''};
+  // sync only adds: a known word (or saved phrase) is un-known everywhere only when you tap it yourself, which is marked x
+  const kept = isPhrase ? v => v > 0 : isKnown;
+  if (kept(s)) delete r.x; else if (r.s != null && kept(r.s)) r.x = 1;
+  r.s = s; r.d = Date.now(); map.set(k, r); await Store.put(store, r); Sync.soon();
 }
 async function setNote(k, t, isPhrase) {
   const map = isPhrase ? S.phrases : S.words; const store = isPhrase ? 'phrases' : 'words';
@@ -671,7 +675,7 @@ async function knowEachWord() {
   toast(recs.length ? `${recs.length} word${recs.length > 1 ? 's' : ''} marked known` : 'You already know every word here', recs.length ? 'Undo' : undefined, recs.length ? async () => { ks.forEach(k => S.session.delete(k)); await undoMark(ks, prev); } : undefined);
 }
 async function undoMark(ks, prev) { // put words back exactly as they were before a bulk mark
-  const now = Date.now(); const recs = ks.map((k, i) => { const r = prev[i] ? {...prev[i], d: now} : {k, s: 0, t: '', d: now}; S.words.set(k, r); return r; });
+  const now = Date.now(); const recs = ks.map((k, i) => { const r = prev[i] ? {...prev[i], d: now} : {k, s: 0, t: '', d: now}; if (!isKnown(r.s)) r.x = 1; S.words.set(k, r); return r; });
   await Store.putMany('words', recs); Sync.soon();
   if (S.cur && !$('#readerView').hidden) refreshColours(); if (!$('#wordsView').hidden) renderWords(); if (!$('#libraryView').hidden) renderLibrary();
   toast('Undone');
@@ -884,8 +888,8 @@ function backupModal() {
   <p class="note">The backup file holds your ${c.known} known words, ${c.learning} not-known words, saved phrases, and also your books, reading positions and bookmarks. Save one now and then to Files or iCloud Drive.</p>
   <div class="row"><button id="expBtn" class="primary">Save backup file</button></div>
   <h2>Restore</h2>
-  <div class="row"><button id="impBtn">Add from a backup</button><button id="rollBtn">Roll back to a backup</button></div>
-  <p class="note"><b>Add</b> brings back books and any word changes that are newer in the file. <b>Roll back</b> makes your words exactly as they were in the file (also on your other devices, if sync is on).</p>
+  <div class="row"><button id="impBtn">Restore from a backup</button></div>
+  <p class="note">Restoring adds the books and known words from the file. It never removes words you already know.</p>
   <input type="file" id="restoreInput" accept=".json,application/json" hidden>
   <p id="bkMsg" class="note"></p>`);
 }
@@ -904,11 +908,7 @@ async function exportBackup() {
 async function restoreBackup(file, mode) {
   const d = JSON.parse(await file.text()); if (d.app !== 'lector') throw new Error('That is not a Lector backup file.');
   let words = d.words || [], phrases = d.phrases || [];
-  if (mode === 'replace') { // roll back: the backup's words win, and words added since the backup go back to new
-    const now = Date.now(); const inW = new Set(words.map(r => r.k)), inP = new Set(phrases.map(r => r.k));
-    words = words.map(r => ({...r, d: now})).concat([...S.words.values()].filter(r => !inW.has(r.k) && r.s).map(r => ({k: r.k, s: 0, t: '', d: now})));
-    phrases = phrases.map(r => ({...r, d: now})).concat([...S.phrases.values()].filter(r => !inP.has(r.k) && r.s).map(r => ({k: r.k, s: 0, t: '', d: now})));
-  }
+  words = words.map(r => ({...r, x: 0})); phrases = phrases.map(r => ({...r, x: 0})); // a backup can add words, never un-know them
   await mergeIn(words, phrases, d.lemmaPick || [], d.progress || []);
   let books = 0;
   if (d.texts && d.texts.length) {
@@ -917,25 +917,31 @@ async function restoreBackup(file, mode) {
   }
   await refreshLibrary(); Sync.soon();
   const bk = books ? ` and added ${books} book${books > 1 ? 's' : ''}` : '';
-  return mode === 'replace' ? `Your words are back to how they were on ${new Date(d.at).toLocaleDateString()}${bk}.` : `Restored ${words.length} words${bk}.`;
+  return `Restored ${words.length} words${bk}. Nothing you already know was removed.`;
 }
 
-/* ---------------- merge (used by restore and sync): newest change wins ---------------- */
+/* ---------------- merge (used by restore and sync): adds only, newest note wins ---------------- */
 const picksList = () => [...S.lemmaPick].map(([a, b]) => [a, b, S.pickD.get(a) || 0]);
 async function mergeIn(words, phrases, picks, progress = []) {
   let changed = 0, localNewer = false;
-  const one = async (map, store, list) => {
+  // Add-only: a known word or saved phrase is never lost in a merge. The only exception is a newer
+  // "Not known yet" / "Reset" that you tapped yourself on some device (marked x).
+  const one = async (map, store, list, kept) => {
     const seen = new Set(); const put = [];
     for (const r of list) {
       if (!r || !r.k) continue; seen.add(r.k);
-      const mine = map.get(r.k); const rd = r.d || 0, md = mine ? mine.d || 0 : -1;
-      if (!mine || rd > md || (rd === md && ((r.s || 0) > mine.s || ((r.s || 0) === mine.s && (r.t || '') > (mine.t || ''))))) { const v = {k: r.k, s: r.s || 0, t: r.t || '', d: rd}; map.set(r.k, v); put.push(v); }
-      else if (md > rd || mine.s !== (r.s || 0) || (mine.t || '') !== (r.t || '')) localNewer = true;
+      const mine = map.get(r.k); const rd = r.d || 0, md = mine ? mine.d || 0 : -1, rs = r.s || 0;
+      let theirs;
+      if (!mine) theirs = true;
+      else if (kept(rs) !== kept(mine.s)) theirs = kept(rs) ? !(mine.x && md > rd) : !!(r.x && rd > md);
+      else theirs = rd > md || (rd === md && (rs > mine.s || (rs === mine.s && (r.t || '') > (mine.t || ''))));
+      if (theirs) { const v = {k: r.k, s: rs, t: r.t || '', d: rd}; if (r.x && !kept(rs)) v.x = 1; map.set(r.k, v); put.push(v); }
+      else if (md > rd || mine.s !== rs || (mine.t || '') !== (r.t || '')) localNewer = true;
     }
     for (const k of map.keys()) if (!seen.has(k)) localNewer = true;
     if (put.length) { await Store.putMany(store, put); changed += put.length; }
   };
-  await one(S.words, 'words', words); await one(S.phrases, 'phrases', phrases);
+  await one(S.words, 'words', words, isKnown); await one(S.phrases, 'phrases', phrases, v => v > 0);
   // which dictionary word a spelling belongs to (older files have no date)
   let pickChanged = false; const seenP = new Set();
   for (const [a, b, d0] of picks) {
@@ -986,7 +992,7 @@ const Sync = {
     return '';
   },
   pack() {
-    const arr = m => [...m.values()].map(r => [r.k, r.s, r.t || '', r.d || 0]);
+    const arr = m => [...m.values()].map(r => r.x ? [r.k, r.s, r.t || '', r.d || 0, 1] : [r.k, r.s, r.t || '', r.d || 0]);
     return JSON.stringify({app: 'lector', v: 1, at: new Date().toISOString(), w: arr(S.words), p: arr(S.phrases), lp: picksList(), b: [...S.progress.values()]});
   },
   async run() {
@@ -1001,7 +1007,7 @@ const Sync = {
         const g = await this.api('/gists/' + this.gistId); const f = g.files[this.FILE];
         if (!f) throw new Error('The sync file is missing from your gist.');
         const txt = f.truncated ? await (await fetch(f.raw_url, {cache: 'no-store'})).text() : f.content;
-        const d = JSON.parse(txt || '{}'); const un = a => (a || []).map(([k, s, t, dd]) => ({k, s, t, d: dd}));
+        const d = JSON.parse(txt || '{}'); const un = a => (a || []).map(([k, s, t, dd, x]) => ({k, s, t, d: dd, x}));
         res = await mergeIn(un(d.w), un(d.p), d.lp || [], d.b || []);
       }
       if (!this.gistId) { const g = await this.api('/gists', {method: 'POST', body: JSON.stringify({description: this.DESC, public: false, files: {[this.FILE]: {content: this.pack()}}})}); this.gistId = g.id; }
@@ -1096,7 +1102,6 @@ function wire() {
       case 'backupBtn': return backupModal();
       case 'expBtn': return exportBackup();
       case 'impBtn': $('#restoreInput').dataset.mode = 'add'; return $('#restoreInput').click();
-      case 'rollBtn': if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Tap again, then pick the file'; return; } $('#restoreInput').dataset.mode = 'replace'; return $('#restoreInput').click();
       case 'tocBtn': closeSheet(); return tocModal();
       case 'markBtn': return toggleMark();
       case 'pgGo': { const n = +$('#pgNum').value; closeModal(); return gotoPage(Math.round(n) - 1); }
