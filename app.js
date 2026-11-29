@@ -1,6 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
+const VERSION = '1.7'; // raise with every release, together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -1100,6 +1101,7 @@ async function boot() {
   ws.forEach(r => S.words.set(r.k, r)); ps.forEach(r => S.phrases.set(r.k, r));
   for (const m of meta) { if (m.k === 'settings') Object.assign(S.settings, m.v); if (m.k === 'lemmaPick') m.v.forEach(([a, b, d]) => { S.lemmaPick.set(a, b); S.pickD.set(a, d || 0); }); if (m.k === 'progress') m.v.forEach(r => S.progress.set(r.k, r)); }
   await Sync.load();
+  $('#appVer').textContent = 'Lector v' + VERSION;
   wire();
   await refreshLibrary();
   Sync.show();
