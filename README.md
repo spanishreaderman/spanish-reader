@@ -18,3 +18,7 @@ dictionary and word forms from Wiktionary (CC BY-SA), word frequency from hermit
 PDF reading uses pdf.js (Apache 2.0); EPUB unzipping uses JSZip (MIT).
 
 Online extras (only when you tap them): sentence translation via MyMemory, web page import via r.jina.ai.
+
+## Releases
+
+Each release raises `VERSION` in both `app.js` and `sw.js` (1.7, 1.8, 1.9, …). The number shows at the bottom of the library, so you can check which version a device is running.

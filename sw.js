@@ -1,7 +1,8 @@
 /* Offline support: everything the app needs is cached on first visit.
-   Bump V for every app release. Bump DATA only when files in data/ change,
+   Every release: raise VERSION here AND in app.js (shown in the app's footer), e.g. 1.7 -> 1.8. Bump DATA only when files in data/ change,
    so phones don't re-download the 15 MB dictionary for every app update. */
-const V = 'lector-v6';
+const VERSION = '1.7';
+const V = 'lector-v' + VERSION;
 const DATA = 'lector-data-v1';
 const APP = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
   'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'vendor/jszip.min.js'];
