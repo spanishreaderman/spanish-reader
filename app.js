@@ -42,7 +42,8 @@ const S = {
   settings: {fs: 21, quick: false},
   texts: [],           // metadata list
   cur: null,           // open text
-  pageIdx: 0, tokens: [], sel: null
+  pageIdx: 0, tokens: [], sel: null,
+  session: new Map()   // words tapped since the app was opened -> status before the tap (shown yellow)
 };
 
 /* ---------------- dictionary ---------------- */
@@ -335,7 +336,7 @@ function markPhrases() {
     }
   }
 }
-function cls(k, name) { const s = statusOf(k); if (isKnown(s)) return ''; if (s === 0) return name ? '' : ' s0'; return ' sl'; }
+function cls(k, name) { const s = statusOf(k); if (S.session.has(k)) return ' sy'; if (isKnown(s)) return ''; if (s === 0) return name ? '' : ' s0'; return ' sl'; }
 function newOnPage() { const ks = new Set(); for (const t of S.tokens) if (!t.name && statusOf(t.k) === 0) ks.add(t.k); return ks; }
 function updateDoneBtn() {
   const n = newOnPage().size; const last = S.pageIdx >= S.cur.pages.length - 1;
@@ -343,7 +344,7 @@ function updateDoneBtn() {
 }
 function refreshColours() {
   const spans = $('#page').querySelectorAll('.w');
-  S.tokens.forEach((t, i) => { const el = spans[i]; el.classList.remove('s0','sl','ph'); const c = cls(t.k, t.name).trim(); if (c) el.classList.add(c); });
+  S.tokens.forEach((t, i) => { const el = spans[i]; el.classList.remove('s0','sl','sy','ph'); const c = cls(t.k, t.name).trim(); if (c) el.classList.add(c); });
   markPhrases(); if (S.sel) markSel(); updateDoneBtn();
 }
 async function gotoPage(i) {
@@ -387,11 +388,14 @@ function sentenceAround(i) {
 }
 async function quickTap(i) { // quick mode: one tap = known, tap again = not known
   const t = S.tokens[i]; const s = statusOf(t.k);
-  await setStatus(t.k, isKnown(s) || (s === 0 && t.name) ? 1 : KNOWN); refreshColours();
+  if (S.session.has(t.k)) { const prev = S.session.get(t.k); S.session.delete(t.k); await setStatus(t.k, prev); } // second tap undoes
+  else { S.session.set(t.k, s); await setStatus(t.k, KNOWN); }
+  refreshColours();
 }
 async function onTap(i) {
   if (S.sel && S.sel.a === i && S.sel.b === i) { closeSheet(); return; }
   S.sel = {a: i, b: i}; markSel();
+  if (!S.session.has(S.tokens[i].k)) S.session.set(S.tokens[i].k, statusOf(S.tokens[i].k));
   const k = S.tokens[i].k;
   if (statusOf(k) === 0 && !S.tokens[i].name) { await setStatus(k, 1); refreshColours(); } // looked up = not known; Finish page will leave it blue
   renderSheet();
@@ -433,7 +437,7 @@ function renderSheet() {
    ${body}
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}" autocomplete="off">
    <div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
-   <div class="note">${isPhrase ? 'Saved phrases are underlined wherever they appear.' : 'Words you look up stay blue when you finish the page.'}</div>
+   <div class="note">${isPhrase ? 'Saved phrases are underlined wherever they appear.' : 'Words you tap turn yellow for this reading session. Words marked not known stay that way when you finish the page.'}</div>
    <div class="row"><button id="extL">‹ Add word</button><button id="extR">Add word ›</button>${isPhrase ? '<button id="selReset">Single word</button>' : ''}</div>
    <div class="sentence"><div class="es">${esc(sentenceAround(S.sel.a))}</div><div class="en" id="sentEn"></div><div class="row"><button id="sentTr">Translate sentence (online)</button><button id="sentSay">Listen</button></div></div>
   </div>`;
