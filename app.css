@@ -164,3 +164,11 @@ button.stat{display:block;width:100%;text-align:left;border:1px solid var(--line
 button.stat:hover,button.stat:active{border-color:var(--accent)}
 .stat .go{position:absolute;right:14px;top:50%;transform:translateY(-50%);font-style:normal;font-size:14px;color:var(--accent);font-weight:600}
 body.sheetOpen #toast{bottom:calc(min(55vh,560px) + 12px)}
+#shelfBox>summary{cursor:pointer;list-style:none;display:flex;align-items:center}
+#shelfBox>summary::-webkit-details-marker{display:none}
+#shelfBox>summary h2{margin:0;flex:1}
+#shelfBox>summary h2 small{font-weight:400;font-size:13px;color:var(--muted);margin-left:6px}
+#shelfBox>summary::after{content:'Show ▾';color:var(--accent);font-size:14px;font-weight:600}
+#shelfBox[open]>summary::after{content:'Hide ▴'}
+#shelfBox>summary{padding:6px 0}
+#shelfBox{margin-top:18px}
