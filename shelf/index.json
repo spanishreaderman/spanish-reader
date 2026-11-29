@@ -1,0 +1,322 @@
+[
+{
+"id": "pollo",
+"level": "A1",
+"title": "El cuento del pollo",
+"author": "E. S. Harrison (ed.), An Elementary Spanish Reader, 1912",
+"words": 365,
+"blurb": "A little chick thinks the sky has fallen and sets off to tell the king. Lots of repetition.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/22065"
+},
+{
+"id": "tres-osos",
+"level": "A1",
+"title": "Los tres osos",
+"author": "E. S. Harrison (ed.), An Elementary Spanish Reader, 1912",
+"words": 762,
+"blurb": "Goldilocks and the three bears, told in simple Spanish.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/22065"
+},
+{
+"id": "primeras-lecturas",
+"level": "A1",
+"title": "Primeras lecturas",
+"author": "E. W. Roessler y A. Remy (eds.), A First Spanish Reader, 1904",
+"words": 5153,
+"blurb": "26 short lessons about school, family, the months and the body, written for beginners.",
+"note": "Short school lessons about everyday things. Some facts (coins, prices) are from 1904.",
+"src": "https://www.gutenberg.org/ebooks/15353"
+},
+{
+"id": "picapedrero",
+"level": "A2",
+"title": "Las metamorfosis del picapedrero",
+"author": "E. S. Harrison (ed.), An Elementary Spanish Reader, 1912",
+"words": 470,
+"blurb": "A stonecutter keeps wishing to be something greater.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/22065"
+},
+{
+"id": "bolondron",
+"level": "A2",
+"title": "Don Juan Bolondrón",
+"author": "E. S. Harrison (ed.), An Elementary Spanish Reader, 1912",
+"words": 654,
+"blurb": "A poor cobbler kills seven flies at one blow and is taken for a hero.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/22065"
+},
+{
+"id": "principe-oso",
+"level": "A2",
+"title": "El príncipe oso",
+"author": "E. S. Harrison (ed.), An Elementary Spanish Reader, 1912",
+"words": 761,
+"blurb": "A merchant's youngest daughter and an enchanted bear prince.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/22065"
+},
+{
+"id": "tres-barcos",
+"level": "A2",
+"title": "Los tres barcos",
+"author": "E. S. Harrison (ed.), An Elementary Spanish Reader, 1912",
+"words": 862,
+"blurb": "Three brothers, three ships and a princess. A folk tale.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/22065"
+},
+{
+"id": "principe-jalma",
+"level": "A2",
+"title": "El príncipe Jalma",
+"author": "E. S. Harrison (ed.), An Elementary Spanish Reader, 1912",
+"words": 1812,
+"blurb": "A woodcutter's daughter, an enchanted prince and a wicked witch.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/22065"
+},
+{
+"id": "cuentos-cortos",
+"level": "A2",
+"title": "Cuentos cortos y anécdotas",
+"author": "E. W. Roessler y A. Remy (eds.), A First Spanish Reader, 1904",
+"words": 13038,
+"blurb": "About thirty short, funny stories and anecdotes written for learners.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/15353"
+},
+{
+"id": "florecita-azul",
+"level": "B1",
+"title": "La florecita azul",
+"author": "María del Pilar Sinués",
+"words": 1123,
+"blurb": "An angel tells a child's soul the story of a small blue flower.",
+"note": "From a 1910 school edition (Spanish Tales for Beginners), which may shorten the original.",
+"src": "https://www.gutenberg.org/ebooks/36805"
+},
+{
+"id": "bebe-pomposo",
+"level": "B1",
+"title": "Bebé y el señor don Pomposo",
+"author": "José Martí, La Edad de Oro, 1889",
+"words": 1464,
+"blurb": "Five-year-old Bebé, his poor cousin Raúl and a pompous visitor.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/19898"
+},
+{
+"id": "nene-traviesa",
+"level": "B1",
+"title": "Nené traviesa",
+"author": "José Martí, La Edad de Oro, 1889",
+"words": 1839,
+"blurb": "A little girl who would rather play than do her lessons gets into trouble.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/19898"
+},
+{
+"id": "pajaro-nieve",
+"level": "B1",
+"title": "El pájaro en la nieve",
+"author": "Armando Palacio Valdés",
+"words": 2807,
+"blurb": "The life of a young musician, blind from birth.",
+"note": "From a 1910 school edition (Spanish Tales for Beginners), which may shorten the original.",
+"src": "https://www.gutenberg.org/ebooks/36805"
+},
+{
+"id": "muneca-negra",
+"level": "B1",
+"title": "La muñeca negra",
+"author": "José Martí, La Edad de Oro, 1889",
+"words": 2988,
+"blurb": "Piedad loves her old black doll more than any new toy.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/19898"
+},
+{
+"id": "camaron-encantado",
+"level": "B1",
+"title": "El camarón encantado",
+"author": "José Martí, La Edad de Oro, 1889",
+"words": 3138,
+"blurb": "A poor woodcutter catches a magic shrimp, and his wife always wants more.",
+"note": "Martí's Spanish version of a French fairy tale by Laboulaye.",
+"src": "https://www.gutenberg.org/ebooks/19898"
+},
+{
+"id": "dos-ruisenores",
+"level": "B1",
+"title": "Los dos ruiseñores",
+"author": "José Martí, La Edad de Oro, 1889",
+"words": 3708,
+"blurb": "The emperor of China, a real nightingale and a mechanical one.",
+"note": "Martí's free Spanish version of Andersen's \"The Nightingale\".",
+"src": "https://www.gutenberg.org/ebooks/19898"
+},
+{
+"id": "menique",
+"level": "B1",
+"title": "Meñique",
+"author": "José Martí, La Edad de Oro, 1889",
+"words": 5613,
+"blurb": "The youngest and smallest of three brothers outwits a giant.",
+"note": "Martí's Spanish version of a French fairy tale by Laboulaye.",
+"src": "https://www.gutenberg.org/ebooks/19898"
+},
+{
+"id": "fortuna",
+"level": "B1",
+"title": "Fortuna: historia de un perro",
+"author": "Enrique Pérez Escrich",
+"words": 7133,
+"blurb": "A short novel about a stray dog sentenced to death and the boy who saves him.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/16372"
+},
+{
+"id": "a-la-deriva",
+"level": "B2",
+"title": "A la deriva",
+"author": "Horacio Quiroga, Cuentos de amor de locura y de muerte, 1917",
+"words": 1056,
+"blurb": "A man bitten by a snake drifts down the river looking for help. Very short.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/13507"
+},
+{
+"id": "almohadon",
+"level": "B2",
+"title": "El almohadón de pluma",
+"author": "Horacio Quiroga, Cuentos de amor de locura y de muerte, 1917",
+"words": 1216,
+"blurb": "A young bride grows weaker every day. A classic horror story.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/13507"
+},
+{
+"id": "libro-talonario",
+"level": "B2",
+"title": "El libro talonario",
+"author": "Pedro Antonio de Alarcón",
+"words": 1514,
+"blurb": "An old gardener tracks down the thief who stole his prize pumpkins.",
+"note": "From a 1910 school edition (Spanish Tales for Beginners), which may shorten the original.",
+"src": "https://www.gutenberg.org/ebooks/36805"
+},
+{
+"id": "casilda",
+"level": "B2",
+"title": "Casilda",
+"author": "Antonio de Trueba",
+"words": 1545,
+"blurb": "The legend of the Moorish princess of Toledo who helped Christian captives.",
+"note": "From a 1910 school edition (Spanish Tales for Beginners), which may shorten the original.",
+"src": "https://www.gutenberg.org/ebooks/36805"
+},
+{
+"id": "premio-gordo",
+"level": "B2",
+"title": "El premio gordo",
+"author": "Emilia Pardo Bazán",
+"words": 1689,
+"blurb": "A ruined marquis, a shepherd and a winning lottery ticket.",
+"note": "From a 1910 school edition (Spanish Tales for Beginners), which may shorten the original.",
+"src": "https://www.gutenberg.org/ebooks/36805"
+},
+{
+"id": "tony",
+"level": "B2",
+"title": "Tony",
+"author": "Enrique Pérez Escrich",
+"words": 1757,
+"blurb": "A man remembers the loyal dog he once had.",
+"note": "From a 1910 school edition (Spanish Tales for Beginners), which may shorten the original.",
+"src": "https://www.gutenberg.org/ebooks/36805"
+},
+{
+"id": "ajorca-oro",
+"level": "B2",
+"title": "La ajorca de oro",
+"author": "Gustavo Adolfo Bécquer",
+"words": 2101,
+"blurb": "A legend of Toledo: a man steals a gold bracelet from a statue of the Virgin.",
+"note": "From a 1910 school edition (Spanish Tales for Beginners), which may shorten the original.",
+"src": "https://www.gutenberg.org/ebooks/36805"
+},
+{
+"id": "gallina-degollada",
+"level": "B2",
+"title": "La gallina degollada",
+"author": "Horacio Quiroga, Cuentos de amor de locura y de muerte, 1917",
+"words": 2389,
+"blurb": "A dark story about a family and their four sons. Disturbing ending.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/13507"
+},
+{
+"id": "yaguai",
+"level": "B2",
+"title": "Yaguaí",
+"author": "Horacio Quiroga, Cuentos de amor de locura y de muerte, 1917",
+"words": 3497,
+"blurb": "A fox terrier struggles to survive a drought in the Misiones jungle.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/13507"
+},
+{
+"id": "raton-perez",
+"level": "B2",
+"title": "Ratón Pérez",
+"author": "Luis Coloma",
+"words": 3836,
+"blurb": "The original story of the tooth mouse, written for the boy king Alfonso XIII.",
+"note": "The original tooth-mouse story, written for the young King Alfonso XIII.",
+"src": "https://www.gutenberg.org/ebooks/36558"
+},
+{
+"id": "novela-tranvia",
+"level": "B2",
+"title": "La novela en el tranvía",
+"author": "Benito Pérez Galdós",
+"words": 7734,
+"blurb": "On a Madrid tram, a man reads a scrap of newspaper and imagines a crime.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/53355"
+},
+{
+"id": "marianela",
+"level": "C1",
+"title": "Marianela",
+"author": "Benito Pérez Galdós",
+"words": 50874,
+"blurb": "A full novel: a blind young man, his guide Marianela, and an operation that may let him see.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/17340"
+},
+{
+"id": "pepita-jimenez",
+"level": "C1",
+"title": "Pepita Jiménez",
+"author": "Juan Valera",
+"words": 56607,
+"blurb": "A full novel in letters: a young man training for the priesthood falls for a young widow.",
+"note": "",
+"src": "https://www.gutenberg.org/ebooks/17223"
+},
+{
+"id": "lazarillo",
+"level": "C2",
+"title": "Lazarillo de Tormes",
+"author": "Anónimo (1554)",
+"words": 20072,
+"blurb": "The first picaresque novel (1554): a boy survives by serving a series of masters. Old Spanish.",
+"note": "Sixteenth-century Spanish, with some old spellings.",
+"src": "https://www.gutenberg.org/ebooks/320"
+}
+]

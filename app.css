@@ -144,3 +144,13 @@ ul.toc mark{background:var(--l1);border-radius:3px}
 .phtr .big{font-size:18px;margin-top:2px}
 kbd{font:600 11px/1 system-ui,sans-serif;border:1px solid currentColor;border-radius:4px;padding:1px 4px;margin-left:4px;opacity:.6;vertical-align:1px}
 @media (hover:none){kbd{display:none}}
+.lvtabs{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 4px}
+.lvtabs button{flex:1 1 0;min-width:44px;padding:8px 4px;font-weight:600}
+.lvtabs button small{display:block;font-size:11px;font-weight:400;color:var(--muted)}
+.lvtabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.lvtabs button.on small{color:#fff;opacity:.8}
+.shelf .t{cursor:default}
+.shelf .t span{display:block}
+.shelf .t .by{font-size:13px;margin-top:1px}
+.shelf .t .bl{font-size:14px;color:var(--ink);margin:3px 0}
+.shelf li>button{flex:none;min-width:70px}
