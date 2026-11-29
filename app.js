@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.17'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.18'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -622,7 +622,7 @@ function renderPage() {
       const raw = p.slice(0, m.index); const before = raw.replace(/[\s«"“‘(—–-]+$/, '');
       const name = /^\p{Lu}/u.test(m[0]) && before !== '' && !/[.!?¡¿…:;]$/.test(before) && !/\n[^\S\n]*[«"“‘(—–-]*[^\S\n]*$/.test(raw);
       toks.push({w: m[0], k, p: pi, o: m.index, name});
-      inner += `<span class="w${cls(k, name)}" data-i="${i}">${esc(m[0])}</span>`;
+      inner += `<span class="w${cls(k, name || autoName(k))}" data-i="${i}">${esc(m[0])}</span>`;
       last = m.index + m[0].length;
     }
     inner += gap(p.slice(last));
@@ -650,8 +650,13 @@ function markPhrases() {
   }
 }
 const isHard = k => { const h = S.hard.get(k); return !!(h && h.on); };
+// Words the offline dictionary doesn't have are nearly always names or places: by default they are left uncoloured and
+// not counted, until you mark them yourself (Known, Track it). "This is a name" stores status IGNORED, which syncs like any word.
+const NOT_NAMES = new Set(['a', 'buenos', 'buenas', 'ud', 'uds', 'um', 'etc', 'o', 'u', 'e', 'y']); // common words the dictionary file lacks
+const autoName = k => S.settings.dictNames !== false && Dict.ready && !NOT_NAMES.has(k) && !defsFor(k) && statusOf(k) === 0 && !S.session.has(k) && !isHard(k);
+const isName = t => !!(t && (t.name || autoName(t.k)));
 function cls(k, name) { const s = statusOf(k); if (S.session.has(k)) return ' sy'; if (isKnown(s)) return ''; if (isHard(k)) return ' sh'; if (s === 0) return name ? '' : ' s0'; return ' sl'; }
-function newOnPage() { const ks = new Set(); for (const t of S.tokens) if (!t.name && statusOf(t.k) === 0) ks.add(t.k); return ks; }
+function newOnPage() { const ks = new Set(); for (const t of S.tokens) if (!isName(t) && statusOf(t.k) === 0) ks.add(t.k); return ks; }
 const dictWaiting = () => !Dict.ready && !Dict.failed;
 function dictBusy() { if (!dictWaiting()) return false; toast('The dictionary is still loading. Try again in a moment.'); return true; }
 function updateDoneBtn() {
@@ -663,7 +668,7 @@ function updateDoneBtn() {
 }
 function refreshColours() {
   const spans = $('#page').querySelectorAll('.w');
-  S.tokens.forEach((t, i) => { const el = spans[i]; el.classList.remove('s0','sl','sy','sh','ph'); const c = cls(t.k, t.name).trim(); if (c) el.classList.add(c); });
+  S.tokens.forEach((t, i) => { const el = spans[i]; el.classList.remove('s0','sl','sy','sh','ph'); const c = cls(t.k, isName(t)).trim(); if (c) el.classList.add(c); });
   markPhrases(); if (S.sel) markSel(); updateDoneBtn();
 }
 /* ---------------- reading position, bookmarks (saved per book, synced by the book's fingerprint) ---------------- */
@@ -713,7 +718,9 @@ function tocModal(tab) {
    <div class="where"><span>Page ${S.pageIdx + 1} of ${t.pages.length} · ${Math.round(100 * S.pageIdx / t.pages.length)}% read</span></div>
    <div class="jump"><input id="pgSlider" type="range" min="1" max="${t.pages.length}" value="${S.pageIdx + 1}" aria-label="Page"><input id="pgNum" type="number" inputmode="numeric" min="1" max="${t.pages.length}" value="${S.pageIdx + 1}" aria-label="Page number"><button id="pgGo" class="primary">Go</button></div>
    ${tabs}${body}
-   <div class="row fsrow"><span class="note">Text size</span><button id="fsDown" aria-label="Smaller text">A−</button><button id="fsUp" aria-label="Larger text">A+</button></div>`);
+   <div class="row fsrow"><span class="note">Text size</span><button id="fsDown" aria-label="Smaller text">A−</button><button id="fsUp" aria-label="Larger text">A+</button></div>
+   <div class="row fsrow"><span class="note">Words not in the dictionary</span><button id="dictNames" aria-pressed="${S.settings.dictNames !== false}">${S.settings.dictNames !== false ? '✓ Treated as names' : 'Coloured as words'}</button></div>
+   <p class="note">Names and places are usually missing from the dictionary, so they are left uncoloured and not counted. A word you mark yourself (Known, Track it) is always coloured again.</p>`);
   $('#modal').dataset.tab = tab; updateDoneBtn();
   if (tab === 'find') setTimeout(() => $('#findQ') && $('#findQ').focus(), 50);
 }
@@ -731,7 +738,7 @@ function findInBook(q) {
 // phrase selected: mark every word in it known at once (names and ignored words are left alone)
 async function knowEachWord() {
   if (!S.sel || dictBusy()) return;
-  const ks = [...new Set(S.tokens.slice(S.sel.a, S.sel.b + 1).filter(x => !x.name).map(x => x.k))].filter(k => !isKnown(statusOf(k)) && statusOf(k) !== IGNORED);
+  const ks = [...new Set(S.tokens.slice(S.sel.a, S.sel.b + 1).filter(x => !isName(x)).map(x => x.k))].filter(k => !isKnown(statusOf(k)) && statusOf(k) !== IGNORED);
   const now = Date.now(); const prev = ks.map(k => S.words.get(k) ? {...S.words.get(k)} : null);
   const recs = ks.map(k => { if (!S.session.has(k)) S.session.set(k, statusOf(k)); const r = S.words.get(k) || {k, t: ''}; r.s = KNOWN; r.d = now; S.words.set(k, r); return r; });
   if (recs.length) { await Store.putMany('words', recs); Sync.soon(); }
@@ -751,7 +758,7 @@ async function finishPage() {
   const recs = ks.map(k => { const r = S.words.get(k) || {k, t: ''}; r.s = KNOWN; r.d = now; S.words.set(k, r); return r; });
   const fromPage = S.pageIdx;
   if (recs.length) { await Store.putMany('words', recs); Sync.soon(); }
-  const t = S.cur; const uniq = new Set(S.tokens.filter(x => !x.name).map(x => x.k));
+  const t = S.cur; const uniq = new Set(S.tokens.filter(x => !isName(x)).map(x => x.k));
   let kn = 0; uniq.forEach(k => { if (statusOf(k) === KNOWN || statusOf(k) === IGNORED) kn++; });
   t.knownPct = Math.round(100 * kn / Math.max(1, uniq.size));
   const last = S.pageIdx >= t.pages.length - 1;
@@ -759,7 +766,7 @@ async function finishPage() {
     await undoMark(ks, prev); if (last) { t.done = false; saveProgress(t, true); }
     if (S.cur === t) {
       if (fromPage !== S.pageIdx) await gotoPage(fromPage);
-      const uq = new Set(S.tokens.filter(x => !x.name).map(x => x.k)); let k2 = 0; uq.forEach(k => { if (isKnown(statusOf(k))) k2++; });
+      const uq = new Set(S.tokens.filter(x => !isName(x)).map(x => x.k)); let k2 = 0; uq.forEach(k => { if (isKnown(statusOf(k))) k2++; });
       t.knownPct = Math.round(100 * k2 / Math.max(1, uq.size)); Store.put('texts', t);
     }
   });
@@ -790,7 +797,7 @@ let lastTap = null;
 async function dblKnown(i, prev) {
   if (dictBusy()) return;
   const k = S.tokens[i].k; S.sel = {a: i, b: i}; markSel(); // the bar stays open on this word
-  if (S.tokens[i].name || isKnown(statusOf(k))) { refreshColours(); renderSheet(); return; }
+  if (isName(S.tokens[i]) || isKnown(statusOf(k))) { refreshColours(); renderSheet(); return; }
   if (!S.session.has(k)) S.session.set(k, prev ? prev.s : 0);
   await setStatus(k, KNOWN); refreshColours(); if (S.sel && S.sel.a === i) renderSheet();
   toast(`“${S.tokens[i].w}” marked known`, 'Undo', async () => { S.session.delete(k); await undoMark([k], [prev]); });
@@ -814,7 +821,7 @@ async function onTap(i) {
   if (S.sel && S.sel.a === i && S.sel.b === i) { closeSheet(); return; }
   S.sel = {a: i, b: i}; markSel();
   const k = S.tokens[i].k;
-  if (statusOf(k) === 0 && !S.tokens[i].name) { await setStatus(k, 1); refreshColours(); } // looked up = not known; Finish page will leave it blue
+  if (statusOf(k) === 0 && !isName(S.tokens[i])) { await setStatus(k, 1); refreshColours(); } // looked up = not known; Finish page will leave it blue
   if (!S.sel || S.sel.a !== i) return; // a double-tap already handled this word
   renderSheet();
 }
@@ -841,11 +848,14 @@ function renderMini() {
   const sh = $('#sheet'); const one = S.sel.a === S.sel.b; const tok = S.tokens[S.sel.a];
   let k, gl, btns, isPhrase = !one;
   if (one) {
-    k = tok.k; const s = statusOf(k); const low = tok.w.toLowerCase();
-    gl = esc(shortGloss(k) || 'not in the offline dictionary') + (k !== low ? ` <span class="mini-lm">(${esc(k)})</span>` : '');
-    btns = `<button class="bk${isKnown(s) ? ' on' : ''}" data-st="${KNOWN}">${isKnown(s) ? '✓ Known' : 'Known'} <kbd>A</kbd></button>`
-      + (isKnown(s) ? `<button class="b1" data-st="1">Not known</button>` : '')
-      + `<button id="hardBtn" class="bh${isHard(k) ? ' on' : ''}">${isHard(k) ? '✓ Hard' : 'Hard'} <kbd>E</kbd></button><button id="say" aria-label="Listen">🔊</button>`;
+    k = tok.k; const s = statusOf(k); const low = tok.w.toLowerCase(); const auto = autoName(k);
+    gl = esc(shortGloss(k) || (s === IGNORED || auto || tok.name ? 'not in the dictionary, probably a name' : 'not in the offline dictionary')) + (k !== low ? ` <span class="mini-lm">(${esc(k)})</span>` : '') + (s === IGNORED ? ' <span class="mini-lm">· marked as a name</span>' : '');
+    btns = s === IGNORED ? `<button class="b1" data-st="1">Not a name, track it</button><button id="say" aria-label="Listen">🔊</button>`
+      : auto ? `<button class="bk" data-st="${KNOWN}">Known <kbd>A</kbd></button><button class="b1" data-st="1">Track it</button><button class="bn" data-st="${IGNORED}">Name <kbd>N</kbd></button><button id="say" aria-label="Listen">🔊</button>`
+      : `<button class="bk${s === KNOWN ? ' on' : ''}" data-st="${KNOWN}">${s === KNOWN ? '✓ Known' : 'Known'} <kbd>A</kbd></button>`
+      + (s === KNOWN ? `<button class="b1" data-st="1">Not known</button>` : '')
+      + `<button id="hardBtn" class="bh${isHard(k) ? ' on' : ''}">${isHard(k) ? '✓ Hard' : 'Hard'} <kbd>E</kbd></button>`
+      + (s === KNOWN ? '' : `<button class="bn" data-st="${IGNORED}">Name <kbd>N</kbd></button>`) + `<button id="say" aria-label="Listen">🔊</button>`;
   } else {
     k = phraseText().toLowerCase(); const s = S.phrases.has(k) ? S.phrases.get(k).s : 0;
     gl = '<span id="phEn">Translating…</span>';
@@ -882,14 +892,14 @@ function renderSheet() {
       + '<div class="note">Word by word:</div><ul class="defs">' + words.map(w => { const kk = keyFor(w); return `<li><b>${esc(w)}</b> ${esc(shortGloss(kk) || '?')}</li>`; }).join('') + '</ul>';
   }
   const rec = (isPhrase ? S.phrases : S.words).get(k);
-  const levels = isPhrase ? [[1, 'Save phrase', 'b1', s > 0], [0, 'Not saved', '', s === 0]] : [[KNOWN, '✓ I know it', 'bk', isKnown(s)], [1, 'Not known yet', 'b1', !isKnown(s)]];
+  const levels = isPhrase ? [[1, 'Save phrase', 'b1', s > 0], [0, 'Not saved', '', s === 0]] : [[KNOWN, '✓ I know it', 'bk', s === KNOWN], [1, 'Not known yet', 'b1', !isKnown(s)]];
   sh.innerHTML = `<div>
    <div class="sh-head"><div class="sh-word">${esc(one ? tok.w : phraseText())}</div><button id="say" aria-label="Listen">Listen</button><button id="shShrink" aria-label="Make the panel small">⌄</button><button id="shClose" aria-label="Close">✕</button></div>
    ${body}
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}" autocomplete="off">
    ${isPhrase
     ? `<div class="status two" role="group" aria-label="Save"><button class="b1${s > 0 ? ' on' : ''}" data-st="1">${s > 0 ? '✓ Phrase saved' : 'Save phrase'} <kbd>P</kbd></button><button class="bk" id="knowEach">I know each word <kbd>A</kbd></button></div>${s > 0 ? '<div class="row"><button id="unsavePh">Remove saved phrase</button></div>' : ''}`
-    : `<div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}${v === KNOWN ? ' <kbd>A</kbd>' : ''}</button>`).join('')}</div><div class="row"><button id="hardBtn" class="bh${isHard(k) ? ' on' : ''}">${isHard(k) ? '✓ Hard word (tap to remove)' : 'Hard word, revisit later'} <kbd>E</kbd></button></div>`}
+    : `<div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}${v === KNOWN ? ' <kbd>A</kbd>' : ''}</button>`).join('')}</div><div class="row"><button id="hardBtn" class="bh${isHard(k) ? ' on' : ''}">${isHard(k) ? '✓ Hard word (tap to remove)' : 'Hard word, revisit later'} <kbd>E</kbd></button></div><div class="row">${s === IGNORED ? '<button class="bn on" data-st="1">✓ Marked as a name (tap to track it as a word)</button>' : `<button class="bn" data-st="${IGNORED}">This is a name, don't colour or count it <kbd>N</kbd></button>`}</div>`}
    ${isPhrase ? '<div class="note">Saved phrases are underlined wherever they appear.</div>' : ''}
    <div class="sentence"><div class="es">${esc(sentenceAround(S.sel.a))}</div><div class="en" id="sentEn"></div><div class="row"><button id="sentTr">Translate sentence (online)</button><button id="sentSay">Listen</button></div></div>
   </div>`;
@@ -957,7 +967,7 @@ function phraseCount(k) {
 function renderWords() {
   const f = $('#wordFilter').value; const q = fold($('#wordSearch').value.trim());
   const src = f === 'phrases' ? [...S.phrases.values()] : f === 'hard' ? [...S.hard.values()].filter(h => h.on).map(h => ({...(S.words.get(h.k) || {k: h.k, s: 1, t: ''}), d: h.d})) : [...S.words.values()];
-  const keep = r => f === 'phrases' ? r.s > 0 : f === 'hard' ? true : f === 'known' ? isKnown(r.s) : r.s >= 1 && r.s <= 4;
+  const keep = r => f === 'phrases' ? r.s > 0 : f === 'hard' ? true : f === 'known' ? r.s === KNOWN : f === 'names' ? r.s === IGNORED : r.s >= 1 && r.s <= 4;
   const sort = $('#wordSort').value, ph = f === 'phrases';
   let list = src.filter(r => keep(r) && (!q || fold(r.k).includes(q))).sort((a, b) => (b.d || 0) - (a.d || 0));
   let hint = () => '';
@@ -973,7 +983,7 @@ function renderWords() {
     list.sort((a, b) => c.get(a.k) - c.get(b.k));
     hint = r => c.get(r.k) < 1e9 ? '#' + (c.get(r.k) + 1).toLocaleString() : '';
   }
-  const lab = s => f === 'phrases' ? 'saved' : f === 'hard' ? 'hard' : isKnown(s) ? '✓ known' : 'not known';
+  const lab = s => f === 'phrases' ? 'saved' : f === 'hard' ? 'hard' : s === IGNORED ? 'name' : isKnown(s) ? '✓ known' : 'not known';
   const cls = s => f === 'hard' ? 'shb' : s >= 1 && s <= 4 ? 'sl' : '';
   const from = r => { if (f !== 'hard') return ''; const h = S.hard.get(r.k); if (!h || !h.ti) return ''; const there = S.texts.some(t => t.fp === h.b); return there ? `<button class="from" data-hardgo="${esc(r.k)}">${esc(h.ti)} ›</button>` : `<span class="from gone">${esc(h.ti)} (removed)</span>`; };
   $('#wordList').innerHTML = list.slice(0, 400).map(r => `<li><span class="k" data-wk="${esc(r.k)}" data-ph="${f === 'phrases' ? 1 : ''}">${esc(r.k)}</span><span class="g">${esc(r.t || (f === 'phrases' ? (lookupPhrase(r.k.split(' ')) || {defs: [['', '']]}).defs[0][1] : shortGloss(r.k)))}</span>${hint(r) ? `<span class="n">${hint(r)}</span>` : ''}${from(r)}<span class="b ${cls(r.s)}">${lab(r.s)}</span></li>`).join('')
@@ -1243,6 +1253,7 @@ function wire() {
       case 'prevBtn': return gotoPage(S.pageIdx - 1);
       case 'nextBtn': return gotoPage(S.pageIdx + 1);
       case 'doneBtn': closeModal(); return finishPage();
+      case 'dictNames': S.settings.dictNames = S.settings.dictNames === false; await Store.put('meta', {k: 'settings', v: S.settings}); refreshColours(); toast(S.settings.dictNames ? 'Words not in the dictionary are treated as names' : 'Words not in the dictionary are coloured'); return tocModal($('#modal').dataset.tab);
       case 'fsUp': case 'fsDown': S.settings.fs = Math.max(15, Math.min(32, S.settings.fs + (t.id === 'fsUp' ? 2 : -2))); $('#page').style.setProperty('--fs', S.settings.fs + 'px'); toast('Text size ' + S.settings.fs); return Store.put('meta', {k: 'settings', v: S.settings});
       case 'statBtn':
       case 'wordsBtn': show('wordsView'); $('#barTitle').textContent = 'Your words'; return renderWords();
@@ -1280,7 +1291,7 @@ function wire() {
     }
     if (t.dataset.st) {
       const sh = $('#sheet'); const k = sh.dataset.key; const ph = !!sh.dataset.phrase; const v = +t.dataset.st;
-      if (!ph) { if (isKnown(v)) { if (!S.session.has(k)) S.session.set(k, statusOf(k)); } else S.session.delete(k); } // marked known this session = yellow
+      if (!ph) { if (v === KNOWN) { if (!S.session.has(k)) S.session.set(k, statusOf(k)); } else S.session.delete(k); } // marked known this session = yellow
       await setStatus(k, v, ph);
       if (!$('#readerView').hidden) { refreshColours(); renderSheet(); }
       else { renderWords(); wordSheet(k, ph); }
@@ -1329,6 +1340,7 @@ function wire() {
       else { const kb = $('#sheet [data-st="' + KNOWN + '"]'); if (kb) { e.preventDefault(); kb.click(); } }
     }
     if ((e.key === 'e' || e.key === 'E') && !$('#readerView').hidden && !$('#sheet').hidden && !$('#sheet').dataset.phrase) { e.preventDefault(); toggleHard(); }
+    if ((e.key === 'n' || e.key === 'N') && !$('#readerView').hidden && !$('#sheet').hidden && !$('#sheet').dataset.phrase) { const nb = $('#sheet [data-st="' + IGNORED + '"]'); if (nb) { e.preventDefault(); nb.click(); } }
     if ((e.key === 'p' || e.key === 'P') && !$('#readerView').hidden && !$('#sheet').hidden && $('#sheet').dataset.phrase) { const pb = $('#sheet [data-st="1"]'); if (pb) { e.preventDefault(); pb.click(); } }
   });
   // Select a phrase by dragging across words. Mouse: press and drag. Touch: hold a word, then drag.

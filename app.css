@@ -225,3 +225,6 @@ body.reading{--navPadB:max(4px,calc(env(safe-area-inset-bottom,0px) - 12px));--n
 body.reading .pageNav{padding-top:4px;padding-bottom:var(--navPadB)}
 body.reading .pageNav button{min-height:38px;padding:4px 8px;font-size:15px}
 
+.mini-btns .bn,.row .bn{background:transparent;border:1px dashed var(--muted);color:var(--muted)}
+.row .bn{width:100%}
+.row .bn.on{border-style:solid}
