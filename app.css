@@ -137,3 +137,6 @@ ul.toc mark{background:var(--l1);border-radius:3px}
 .appver{text-align:center;font-size:12px;color:var(--muted);margin:28px 0 4px}
 /* the meaning panel keeps one size, so it never jumps while you read or select */
 #sheet{height:55vh}
+.phtr{background:var(--panel);border-radius:10px;padding:10px 12px;margin:6px 0 10px}
+.phtr .lbl{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);font-weight:700}
+.phtr .big{font-size:18px;margin-top:2px}

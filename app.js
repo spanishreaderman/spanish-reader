@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '2.0'; // raise with every release, together with VERSION in sw.js
+const VERSION = '0.2.0'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -703,8 +703,9 @@ function renderSheet() {
     const words = S.tokens.slice(S.sel.a, S.sel.b + 1).map(t => t.w);
     k = words.join(' ').toLowerCase(); s = S.phrases.has(k) ? S.phrases.get(k).s : 0;
     const hit = lookupPhrase(words);
-    body = hit ? `<div class="sh-lemma">dictionary entry: <b>${esc(hit.key)}</b></div>` + defsHtml(hit.defs)
-      : '<div class="note">Word by word:</div><ul class="defs">' + words.map(w => { const kk = keyFor(w); return `<li><b>${esc(w)}</b> ${esc(shortGloss(kk) || '?')}</li>`; }).join('') + '</ul>';
+    body = '<div class="phtr"><div class="lbl">Translation</div><div id="phEn" class="big">Translating…</div></div>'
+      + (hit ? `<div class="sh-lemma">dictionary entry: <b>${esc(hit.key)}</b></div>` + defsHtml(hit.defs) : '')
+      + '<div class="note">Word by word:</div><ul class="defs">' + words.map(w => { const kk = keyFor(w); return `<li><b>${esc(w)}</b> ${esc(shortGloss(kk) || '?')}</li>`; }).join('') + '</ul>';
   }
   const rec = (isPhrase ? S.phrases : S.words).get(k);
   const levels = isPhrase ? [[1, 'Save phrase', 'b1', s > 0], [0, 'Not saved', '', s === 0]] : [[KNOWN, '✓ I know it', 'bk', isKnown(s)], [1, 'Not known yet', 'b1', !isKnown(s)]];
@@ -714,11 +715,12 @@ function renderSheet() {
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}" autocomplete="off">
    <div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
    <div class="note">${isPhrase ? 'Saved phrases are underlined wherever they appear.' : 'Words you mark as known turn yellow for this reading session. Words you only look up stay blue.'}</div>
-   ${isPhrase ? '<div class="sentence"><div class="es">' + esc(phraseText()) + '</div><div class="en" id="phEn"></div><div class="row"><button id="phTr">Translate phrase (online)</button></div></div>' : '<div class="note">To translate a phrase, drag across its words. On iPhone, hold a word for a moment, then drag.</div>'}
+   ${isPhrase ? '' : '<div class="note">To translate a phrase, drag across its words. On iPhone, hold a word for a moment, then drag.</div>'}
    <div class="sentence"><div class="es">${esc(sentenceAround(S.sel.a))}</div><div class="en" id="sentEn"></div><div class="row"><button id="sentTr">Translate sentence (online)</button><button id="sentSay">Listen</button></div></div>
   </div>`;
   sh.dataset.key = k; sh.dataset.phrase = isPhrase ? '1' : '';
   sh.hidden = false; document.body.classList.add('sheetOpen');
+  if (isPhrase) phraseTranslation(phraseText(), k);
   // keep selection visible above the sheet (the page has extra space at the bottom while the sheet is open)
   const el = $('#page').querySelectorAll('.w')[S.sel.a];
   if (el) { const r = el.getBoundingClientRect(); const top = window.innerHeight - sh.offsetHeight; if (r.bottom > top - 10) window.scrollBy({top: r.bottom - top + 40, behavior: 'smooth'}); }
@@ -730,6 +732,22 @@ function speak(text) {
     const v = speechSynthesis.getVoices().find(v => /^es[-_]/i.test(v.lang)); if (v) u.voice = v;
     speechSynthesis.speak(u);
   } catch (e) { toast('Speech is not available here'); }
+}
+// phrases are translated online as soon as they are selected; results are kept for this session
+const trCache = new Map();
+async function mtFetch(text) {
+  if (trCache.has(text)) return trCache.get(text);
+  const r = await fetch('https://api.mymemory.translated.net/get?langpair=es|en&q=' + encodeURIComponent(text.slice(0, 480)));
+  const j = await r.json(); const tr = j && j.responseData && j.responseData.translatedText;
+  if (!tr || (j.responseStatus && +j.responseStatus !== 200) || /MYMEMORY WARNING|QUERY LENGTH LIMIT/i.test(tr)) throw new Error('no result');
+  trCache.set(text, tr); return tr;
+}
+async function phraseTranslation(text, key) {
+  const out = () => { const el = $('#phEn'); return el && $('#sheet').dataset.key === key ? el : null; };
+  if (trCache.has(text)) { out().textContent = trCache.get(text); return; }
+  if (navigator.onLine === false) { out().innerHTML = '<span class="note">Offline: the phrase translation needs internet. The word meanings are below.</span>'; return; }
+  try { const tr = await mtFetch(text); const el = out(); if (el) el.textContent = tr; }
+  catch (e) { const el = out(); if (el) el.innerHTML = '<span class="note">The translation service did not answer. The word meanings are below.</span> <a target="_blank" rel="noopener" href="https://translate.google.com/?sl=es&tl=en&text=' + encodeURIComponent(text) + '">Google Translate</a>'; }
 }
 async function translateOnline(text, out) {
   out.textContent = 'Translating…';
@@ -1008,7 +1026,6 @@ function wire() {
       case 'say': { const sh = $('#sheet'); return speak(S.sel ? phraseText() : sh.dataset.key); }
       case 'sentSay': return speak(sentenceAround(S.sel.a));
       case 'sentTr': return translateOnline(sentenceAround(S.sel.a), $('#sentEn'));
-      case 'phTr': return translateOnline(phraseText(), $('#phEn'));
       case 'forget': { const sh = $('#sheet'); await setStatus(sh.dataset.key, 0, !!sh.dataset.phrase); closeSheet(); return renderWords(); }
     }
     if (t.dataset.lemma) { // user picked which word this form belongs to

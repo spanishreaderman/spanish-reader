@@ -21,4 +21,4 @@ Online extras (only when you tap them): sentence translation via MyMemory, web p
 
 ## Releases
 
-Each release raises `VERSION` in both `app.js` and `sw.js` (1.7, 1.8, 1.9, …). The number shows at the bottom of the library, so you can check which version a device is running.
+Each release raises `VERSION` in both `app.js` and `sw.js` (0.2.0, 0.2.1, 0.2.2, …). The number shows at the bottom of the library, so you can check which version a device is running.
