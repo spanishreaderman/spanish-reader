@@ -729,6 +729,11 @@ function wire() {
     if (e.target.id === 'pasteForm') { const ti = $('#pTitle').value.trim(), tx = $('#pText').value; runImport(() => importPlain(ti || tx.trim().split(/\s+/).slice(0, 6).join(' '), tx, 'Pasted')); }
   });
   $('#scrim').addEventListener('click', closeModal);
+  // keyboard (Mac): Q toggles Quick mark while reading
+  document.addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName)) return;
+    if ((e.key === 'q' || e.key === 'Q') && !$('#readerView').hidden) { e.preventDefault(); const qb = $('#quickBtn'); if (qb) qb.click(); toast(S.settings.quick ? 'Quick mark on' : 'Quick mark off'); }
+  });
   // hold a word to translate it (useful in quick mode, where a tap marks it known)
   let lpT = null, lpX = 0, lpY = 0;
   const pg = $('#page');
