@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.11'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.12'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -1189,7 +1189,9 @@ function wire() {
       const i = +t.dataset.i; if (S.settings.quick) return quickTap(i);
       // double-click / double-tap a word = mark it known (the first tap already opened it)
       const now = Date.now();
-      if (lastTap && lastTap.i === i && now - lastTap.t < 400) { const lt = lastTap; lastTap = null; return dblKnown(i, lt.prev); }
+      // a double-tap, or a second tap on the word whose meaning is open = mark it known (Undo in the toast)
+      const again = S.sel && S.sel.a === i && S.sel.b === i && !$('#sheet').hidden;
+      if ((lastTap && lastTap.i === i && now - lastTap.t < 400) || again) { const lt = lastTap && lastTap.i === i ? lastTap : null; lastTap = null; return dblKnown(i, lt ? lt.prev : (S.words.get(S.tokens[i].k) ? {...S.words.get(S.tokens[i].k)} : null)); }
       const k0 = S.tokens[i] && S.tokens[i].k; lastTap = {i, t: now, prev: k0 && S.words.get(k0) ? {...S.words.get(k0)} : null};
       return onTap(i);
     }
