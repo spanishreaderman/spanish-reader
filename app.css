@@ -7,7 +7,7 @@
 :root{color-scheme:light dark;
 --bg:light-dark(#ffffff,#121417);--ink:light-dark(#1b1f24,#e7e9ec);--muted:light-dark(#5d6670,#9aa3ad);
 --bar:light-dark(#16324f,#0d1c2c);--barInk:#f3f6fa;--line:light-dark(#dde2e8,#2a2f36);--panel:light-dark(#f4f6f9,#1b1f25);
---new:light-dark(#cfe5ff,#1f3f63);--l1:light-dark(#ffd76a,#7a5a00);--l2:light-dark(#ffe596,#5f4700);--l3:light-dark(#fff0c2,#493700);--l4:light-dark(#fff7de,#362a00);
+--new:light-dark(#cfe5ff,#1f3f63);--l1:light-dark(#ffd76a,#7a5a00);--hard:light-dark(#ffc2df,#7a2350);--l2:light-dark(#ffe596,#5f4700);--l3:light-dark(#fff0c2,#493700);--l4:light-dark(#fff7de,#362a00);
 --phrase:light-dark(#d9480f,#ff8a50);--accent:light-dark(#1d5fa8,#7db4ff);--sel:light-dark(#1d5fa8,#7db4ff);--ok:light-dark(#2b7a3d,#6fd08a)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -53,7 +53,7 @@ h2{font-size:15px;color:var(--muted);font-weight:600;margin:24px 0 10px}
 .page p{margin:0 0 1em}
 .page h3{font-size:1.15em;margin:1.2em 0 .6em}
 .w{border-radius:4px;padding:1px 1px;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.s0{background:var(--new)}.sy{background:var(--l1)}.sl{background:var(--new);box-shadow:inset 0 -2px 0 var(--accent)}
+.s0{background:var(--new)}.sh{background:var(--hard)}.sy{background:var(--l1)}.sl{background:var(--new);box-shadow:inset 0 -2px 0 var(--accent)}
 .ph{text-decoration:underline 2px var(--phrase);text-underline-offset:4px}
 .sel{outline:2px solid var(--sel);outline-offset:1px}
 .pageNav{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0}
@@ -154,3 +154,9 @@ kbd{font:600 11px/1 system-ui,sans-serif;border:1px solid currentColor;border-ra
 .shelf .t .by{font-size:13px;margin-top:1px}
 .shelf .t .bl{font-size:14px;color:var(--ink);margin:3px 0}
 .shelf li>button{flex:none;min-width:70px}
+.status .bh,.row .bh{background:transparent;border:1px solid var(--hard)}
+.row .bh.on,.status .bh.on{background:var(--hard)}
+#hardBtn{width:100%}
+.wlist .shb{background:var(--hard)}
+.wlist .from{font-size:12px;color:var(--accent);background:transparent;border:0;padding:2px 4px;max-width:34%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.wlist .from.gone{color:var(--muted);cursor:default}

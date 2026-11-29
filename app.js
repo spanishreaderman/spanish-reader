@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.6'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.7'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -42,6 +42,7 @@ const S = {
   lemmaPick: new Map(),// surface form -> chosen lemma
   pickD: new Map(),    // surface form -> when it was chosen (for sync)
   progress: new Map(), // book fingerprint -> {k, p: paragraph, d, m: bookmarks, f: finished}
+  hard: new Map(),     // lemma -> {k, on, d, b: book fingerprint, ti: book title, p: paragraph} (hard words to revisit, pink)
   settings: {fs: 21, quick: false},
   texts: [],           // metadata list
   cur: null,           // open text
@@ -154,6 +155,17 @@ async function setStatus(k, s, isPhrase) {
   const kept = isPhrase ? v => v > 0 : isKnown;
   if (kept(s)) delete r.x; else if (r.s != null && kept(r.s)) r.x = 1;
   r.s = s; r.d = Date.now(); map.set(k, r); await Store.put(store, r); Sync.soon();
+}
+async function saveHard() { await Store.put('meta', {k: 'hard', v: [...S.hard.values()]}); Sync.soon(); }
+async function setHard(k, on, i) { // i = token index in the open book, remembered so the hard list can link back
+  const h = {k, on: on ? 1 : 0, d: Date.now()};
+  const old = S.hard.get(k);
+  if (on && S.cur && i != null && S.tokens[i]) { h.b = S.cur.fp; h.ti = S.cur.title; h.p = S.tokens[i].p; }
+  else if (old) { h.b = old.b; h.ti = old.ti; h.p = old.p; }
+  S.hard.set(k, h);
+  if (on && isKnown(statusOf(k))) { S.session.delete(k); await setStatus(k, 1); } // hard = not known yet
+  else if (on && statusOf(k) === 0) await setStatus(k, 1);
+  await saveHard();
 }
 async function setNote(k, t, isPhrase) {
   const map = isPhrase ? S.phrases : S.words; const store = isPhrase ? 'phrases' : 'words';
@@ -587,7 +599,8 @@ function markPhrases() {
     }
   }
 }
-function cls(k, name) { const s = statusOf(k); if (S.session.has(k)) return ' sy'; if (isKnown(s)) return ''; if (s === 0) return name ? '' : ' s0'; return ' sl'; }
+const isHard = k => { const h = S.hard.get(k); return !!(h && h.on); };
+function cls(k, name) { const s = statusOf(k); if (S.session.has(k)) return ' sy'; if (isKnown(s)) return ''; if (isHard(k)) return ' sh'; if (s === 0) return name ? '' : ' s0'; return ' sl'; }
 function newOnPage() { const ks = new Set(); for (const t of S.tokens) if (!t.name && statusOf(t.k) === 0) ks.add(t.k); return ks; }
 const dictWaiting = () => !Dict.ready && !Dict.failed;
 function dictBusy() { if (!dictWaiting()) return false; toast('The dictionary is still loading. Try again in a moment.'); return true; }
@@ -600,7 +613,7 @@ function updateDoneBtn() {
 }
 function refreshColours() {
   const spans = $('#page').querySelectorAll('.w');
-  S.tokens.forEach((t, i) => { const el = spans[i]; el.classList.remove('s0','sl','sy','ph'); const c = cls(t.k, t.name).trim(); if (c) el.classList.add(c); });
+  S.tokens.forEach((t, i) => { const el = spans[i]; el.classList.remove('s0','sl','sy','sh','ph'); const c = cls(t.k, t.name).trim(); if (c) el.classList.add(c); });
   markPhrases(); if (S.sel) markSel(); updateDoneBtn();
 }
 /* ---------------- reading position, bookmarks (saved per book, synced by the book's fingerprint) ---------------- */
@@ -731,6 +744,20 @@ async function dblKnown(i, prev) {
   await setStatus(k, KNOWN); refreshColours();
   toast(`“${S.tokens[i].w}” marked known`, 'Undo', async () => { S.session.delete(k); await undoMark([k], [prev]); });
 }
+async function toggleHard() {
+  const sh = $('#sheet'); if (sh.hidden || sh.dataset.phrase || !S.sel) return;
+  const i = S.sel.a, k = S.tokens[i].k, on = !isHard(k);
+  await setHard(k, on, i); refreshColours();
+  if (on) { closeSheet(); toast(`“${S.tokens[i].w}” added to hard words`, 'Undo', async () => { await setHard(k, false); refreshColours(); }); }
+  else renderSheet();
+}
+async function openHard(k) { // open the book where a hard word was found, at that paragraph
+  const h = S.hard.get(k); const t = h && S.texts.find(x => x.fp === h.b);
+  if (!t) { toast(h && h.ti ? `“${h.ti}” is no longer in your library.` : 'This word has no book saved with it.'); return; }
+  await openText(t.k); if (h.p != null) await gotoPara(h.p);
+  const i = S.tokens.findIndex(x => x.k === k && x.p === h.p);
+  if (i >= 0) { S.sel = {a: i, b: i}; markSel(); const el = $('#page').querySelectorAll('.w')[i]; if (el) el.scrollIntoView({block: 'center'}); }
+}
 async function onTap(i) {
   if (dictBusy()) return;
   if (S.sel && S.sel.a === i && S.sel.b === i) { closeSheet(); return; }
@@ -779,7 +806,7 @@ function renderSheet() {
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}" autocomplete="off">
    ${isPhrase
     ? `<div class="status two" role="group" aria-label="Save"><button class="b1${s > 0 ? ' on' : ''}" data-st="1">${s > 0 ? '✓ Phrase saved' : 'Save phrase'} <kbd>P</kbd></button><button class="bk" id="knowEach">I know each word <kbd>A</kbd></button></div>${s > 0 ? '<div class="row"><button id="unsavePh">Remove saved phrase</button></div>' : ''}`
-    : `<div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}${v === KNOWN ? ' <kbd>A</kbd>' : ''}</button>`).join('')}</div>`}
+    : `<div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}${v === KNOWN ? ' <kbd>A</kbd>' : ''}</button>`).join('')}</div><div class="row"><button id="hardBtn" class="bh${isHard(k) ? ' on' : ''}">${isHard(k) ? '✓ Hard word (tap to remove)' : 'Hard word, revisit later'} <kbd>E</kbd></button></div>`}
    ${isPhrase ? '<div class="note">Saved phrases are underlined wherever they appear.</div>' : ''}
    <div class="sentence"><div class="es">${esc(sentenceAround(S.sel.a))}</div><div class="en" id="sentEn"></div><div class="row"><button id="sentTr">Translate sentence (online)</button><button id="sentSay">Listen</button></div></div>
   </div>`;
@@ -846,8 +873,8 @@ function phraseCount(k) {
 }
 function renderWords() {
   const f = $('#wordFilter').value; const q = fold($('#wordSearch').value.trim());
-  const src = f === 'phrases' ? [...S.phrases.values()] : [...S.words.values()];
-  const keep = r => f === 'phrases' ? r.s > 0 : f === 'known' ? isKnown(r.s) : r.s >= 1 && r.s <= 4;
+  const src = f === 'phrases' ? [...S.phrases.values()] : f === 'hard' ? [...S.hard.values()].filter(h => h.on).map(h => ({...(S.words.get(h.k) || {k: h.k, s: 1, t: ''}), d: h.d})) : [...S.words.values()];
+  const keep = r => f === 'phrases' ? r.s > 0 : f === 'hard' ? true : f === 'known' ? isKnown(r.s) : r.s >= 1 && r.s <= 4;
   const sort = $('#wordSort').value, ph = f === 'phrases';
   let list = src.filter(r => keep(r) && (!q || fold(r.k).includes(q))).sort((a, b) => (b.d || 0) - (a.d || 0));
   let hint = () => '';
@@ -863,9 +890,10 @@ function renderWords() {
     list.sort((a, b) => c.get(a.k) - c.get(b.k));
     hint = r => c.get(r.k) < 1e9 ? '#' + (c.get(r.k) + 1).toLocaleString() : '';
   }
-  const lab = s => f === 'phrases' ? 'saved' : isKnown(s) ? '✓ known' : 'not known';
-  const cls = s => s >= 1 && s <= 4 ? 'sl' : '';
-  $('#wordList').innerHTML = list.slice(0, 400).map(r => `<li><span class="k" data-wk="${esc(r.k)}" data-ph="${f === 'phrases' ? 1 : ''}">${esc(r.k)}</span><span class="g">${esc(r.t || (f === 'phrases' ? (lookupPhrase(r.k.split(' ')) || {defs: [['', '']]}).defs[0][1] : shortGloss(r.k)))}</span>${hint(r) ? `<span class="n">${hint(r)}</span>` : ''}<span class="b ${cls(r.s)}">${lab(r.s)}</span></li>`).join('')
+  const lab = s => f === 'phrases' ? 'saved' : f === 'hard' ? 'hard' : isKnown(s) ? '✓ known' : 'not known';
+  const cls = s => f === 'hard' ? 'shb' : s >= 1 && s <= 4 ? 'sl' : '';
+  const from = r => { if (f !== 'hard') return ''; const h = S.hard.get(r.k); if (!h || !h.ti) return ''; const there = S.texts.some(t => t.fp === h.b); return there ? `<button class="from" data-hardgo="${esc(r.k)}">${esc(h.ti)} ›</button>` : `<span class="from gone">${esc(h.ti)} (removed)</span>`; };
+  $('#wordList').innerHTML = list.slice(0, 400).map(r => `<li><span class="k" data-wk="${esc(r.k)}" data-ph="${f === 'phrases' ? 1 : ''}">${esc(r.k)}</span><span class="g">${esc(r.t || (f === 'phrases' ? (lookupPhrase(r.k.split(' ')) || {defs: [['', '']]}).defs[0][1] : shortGloss(r.k)))}</span>${hint(r) ? `<span class="n">${hint(r)}</span>` : ''}${from(r)}<span class="b ${cls(r.s)}">${lab(r.s)}</span></li>`).join('')
     + (list.length > 400 ? `<li class="note">and ${list.length - 400} more. Search to find one.</li>` : '')
     + (!list.length ? '<li class="note">No words here yet.</li>' : '');
 }
@@ -876,7 +904,7 @@ function wordSheet(k, isPhrase) {
   sh.innerHTML = `<div><div class="sh-head"><div class="sh-word">${esc(k)}</div><button id="say">Listen</button><button id="shClose">✕</button></div>${defsHtml(defs)}
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}">
    <div class="status two">${(isPhrase ? [[1, 'Save phrase', 'b1', s > 0], [0, 'Not saved', '', s === 0]] : [[KNOWN, '✓ I know it', 'bk', isKnown(s)], [1, 'Not known yet', 'b1', !isKnown(s)]]).map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
-   <div class="row"><button id="forget">Reset to new</button></div></div>`;
+   <div class="row">${!isPhrase && isHard(k) ? '<button id="unhard" class="bh on">No longer hard</button>' : ''}<button id="forget">Reset to new</button></div></div>`;
   sh.dataset.key = k; sh.dataset.phrase = isPhrase ? '1' : ''; sh.hidden = false;
 }
 
@@ -905,7 +933,7 @@ function backupModal() {
 }
 async function exportBackup() {
   const texts = await Store.all('texts');
-  const data = {app: 'lector', v: 2, at: new Date().toISOString(), words: [...S.words.values()], phrases: [...S.phrases.values()], lemmaPick: picksList(), progress: [...S.progress.values()], settings: S.settings, texts};
+  const data = {app: 'lector', v: 2, at: new Date().toISOString(), words: [...S.words.values()], phrases: [...S.phrases.values()], lemmaPick: picksList(), progress: [...S.progress.values()], hard: [...S.hard.values()], settings: S.settings, texts};
   const blob = new Blob([JSON.stringify(data)], {type: 'application/json'}); const name = `lector-backup-${new Date().toISOString().slice(0, 10)}.json`;
   try {
     const file = new File([blob], name, {type: 'application/json'});
@@ -919,7 +947,7 @@ async function restoreBackup(file, mode) {
   const d = JSON.parse(await file.text()); if (d.app !== 'lector') throw new Error('That is not a Lector backup file.');
   let words = d.words || [], phrases = d.phrases || [];
   words = words.map(r => ({...r, x: 0})); phrases = phrases.map(r => ({...r, x: 0})); // a backup can add words, never un-know them
-  await mergeIn(words, phrases, d.lemmaPick || [], d.progress || []);
+  await mergeIn(words, phrases, d.lemmaPick || [], d.progress || [], (d.hard || []).filter(h => h.on));
   let books = 0;
   if (d.texts && d.texts.length) {
     const have = new Set((await Store.all('texts')).map(t => t.fp || t.k));
@@ -932,7 +960,7 @@ async function restoreBackup(file, mode) {
 
 /* ---------------- merge (used by restore and sync): adds only, newest note wins ---------------- */
 const picksList = () => [...S.lemmaPick].map(([a, b]) => [a, b, S.pickD.get(a) || 0]);
-async function mergeIn(words, phrases, picks, progress = []) {
+async function mergeIn(words, phrases, picks, progress = [], hard = []) {
   let changed = 0, localNewer = false;
   // Add-only: a known word or saved phrase is never lost in a merge. The only exception is a newer
   // "Not known yet" / "Reset" that you tapped yourself on some device (marked x).
@@ -974,6 +1002,15 @@ async function mergeIn(words, phrases, picks, progress = []) {
     await Store.put('meta', {k: 'progress', v: [...S.progress.values()]});
     if (!$('#libraryView').hidden) renderLibrary();
   }
+  // hard words: newest change wins; they are only switched off by your own tap on "No longer hard"
+  let hardChanged = false; const seenH = new Set();
+  for (const r of hard) {
+    if (!r || !r.k) continue; seenH.add(r.k); const mine = S.hard.get(r.k);
+    if (!mine || (r.d || 0) > (mine.d || 0)) { S.hard.set(r.k, r); hardChanged = true; }
+    else if ((mine.d || 0) > (r.d || 0)) localNewer = true;
+  }
+  for (const k of S.hard.keys()) if (!seenH.has(k)) localNewer = true;
+  if (hardChanged) { await Store.put('meta', {k: 'hard', v: [...S.hard.values()]}); changed++; }
   if (changed) { keyCache.clear(); if (S.cur && !$('#readerView').hidden) { S.tokens.forEach(t => t.k = keyFor(t.w)); refreshColours(); } }
   return {changed: changed + (progChanged ? 1 : 0), localNewer};
 }
@@ -1003,7 +1040,7 @@ const Sync = {
   },
   pack() {
     const arr = m => [...m.values()].map(r => r.x ? [r.k, r.s, r.t || '', r.d || 0, 1] : [r.k, r.s, r.t || '', r.d || 0]);
-    return JSON.stringify({app: 'lector', v: 1, at: new Date().toISOString(), w: arr(S.words), p: arr(S.phrases), lp: picksList(), b: [...S.progress.values()]});
+    return JSON.stringify({app: 'lector', v: 1, at: new Date().toISOString(), w: arr(S.words), p: arr(S.phrases), lp: picksList(), b: [...S.progress.values()], h: [...S.hard.values()]});
   },
   async run() {
     if (!this.on()) return;
@@ -1018,7 +1055,7 @@ const Sync = {
         if (!f) throw new Error('The sync file is missing from your gist.');
         const txt = f.truncated ? await (await fetch(f.raw_url, {cache: 'no-store'})).text() : f.content;
         const d = JSON.parse(txt || '{}'); const un = a => (a || []).map(([k, s, t, dd, x]) => ({k, s, t, d: dd, x}));
-        res = await mergeIn(un(d.w), un(d.p), d.lp || [], d.b || []);
+        res = await mergeIn(un(d.w), un(d.p), d.lp || [], d.b || [], d.h || []);
       }
       if (!this.gistId) { const g = await this.api('/gists', {method: 'POST', body: JSON.stringify({description: this.DESC, public: false, files: {[this.FILE]: {content: this.pack()}}})}); this.gistId = g.id; }
       else if (res.localNewer) {
@@ -1137,6 +1174,9 @@ function wire() {
     }
     if (t.id === 'unsavePh') { const k = $('#sheet').dataset.key; await setStatus(k, 0, true); refreshColours(); return renderSheet(); }
     if (t.id === 'knowEach') return knowEachWord();
+    if (t.id === 'hardBtn') return toggleHard();
+    if (t.id === 'unhard') { const k = $('#sheet').dataset.key; await setHard(k, false); renderWords(); return wordSheet(k, false); }
+    if (t.dataset.hardgo) return openHard(t.dataset.hardgo);
     if (t.dataset.lemma) { // user picked which word this form belongs to
       const low = S.tokens[S.sel.a].w.toLowerCase().normalize('NFC'); S.lemmaPick.set(low, t.dataset.lemma); S.pickD.set(low, Date.now());
       await Store.put('meta', {k: 'lemmaPick', v: picksList()}); Sync.soon();
@@ -1192,6 +1232,7 @@ function wire() {
       if ($('#sheet').dataset.phrase) { e.preventDefault(); knowEachWord(); }
       else { const kb = $('#sheet [data-st="' + KNOWN + '"]'); if (kb) { e.preventDefault(); kb.click(); closeSheet(); } }
     }
+    if ((e.key === 'e' || e.key === 'E') && !$('#readerView').hidden && !$('#sheet').hidden && !$('#sheet').dataset.phrase) { e.preventDefault(); toggleHard(); }
     if ((e.key === 'p' || e.key === 'P') && !$('#readerView').hidden && !$('#sheet').hidden && $('#sheet').dataset.phrase) { const pb = $('#sheet [data-st="1"]'); if (pb) { e.preventDefault(); pb.click(); } }
   });
   // Select a phrase by dragging across words. Mouse: press and drag. Touch: hold a word, then drag.
@@ -1252,7 +1293,7 @@ async function boot() {
   await Store.open();
   const [ws, ps, meta] = await Promise.all([Store.all('words'), Store.all('phrases'), Store.all('meta')]);
   ws.forEach(r => S.words.set(r.k, r)); ps.forEach(r => S.phrases.set(r.k, r));
-  for (const m of meta) { if (m.k === 'settings') Object.assign(S.settings, m.v); if (m.k === 'lemmaPick') m.v.forEach(([a, b, d]) => { S.lemmaPick.set(a, b); S.pickD.set(a, d || 0); }); if (m.k === 'progress') m.v.forEach(r => S.progress.set(r.k, r)); }
+  for (const m of meta) { if (m.k === 'settings') Object.assign(S.settings, m.v); if (m.k === 'lemmaPick') m.v.forEach(([a, b, d]) => { S.lemmaPick.set(a, b); S.pickD.set(a, d || 0); }); if (m.k === 'progress') m.v.forEach(r => S.progress.set(r.k, r)); if (m.k === 'hard') m.v.forEach(r => S.hard.set(r.k, r)); }
   await Sync.load();
   $('#appVer').textContent = 'Lector v' + VERSION;
   wire();
