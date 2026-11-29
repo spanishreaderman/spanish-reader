@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.10'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.11'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -42,6 +42,7 @@ const S = {
   lemmaPick: new Map(),// surface form -> chosen lemma
   pickD: new Map(),    // surface form -> when it was chosen (for sync)
   progress: new Map(), // book fingerprint -> {k, p: paragraph, d, m: bookmarks, f: finished}
+  lib: new Map(),      // synced library list: 'shelf:<id>' or 'web:<url>' -> {k, ti: title, d}; other devices download these themselves
   hard: new Map(),     // lemma -> {k, on, d, b: book fingerprint, ti: book title, p: paragraph} (hard words to revisit, pink)
   settings: {fs: 21, quick: false},
   texts: [],           // metadata list
@@ -222,15 +223,54 @@ async function addText(title, paras, source, chapters, extra) {
   const map = []; paras = splitLong(paras, map);
   if (chapters) chapters = chapters.map(c => ({title: cleanText(c.title).trim(), p: map[c.p] != null ? map[c.p] : paras.length}));
   if (!paras.join('').match(WORD_RE)) throw new Error('No readable text was found. If this is a scanned PDF (photos of pages), it has no text layer to read yet.');
-  const id = 't' + Date.now().toString(36);
+  const id = 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const quiet = extra && extra.noOpen; if (extra) delete extra.noOpen;
   const chs = (chapters && chapters.length ? chapters : chaptersFrom(paras)).filter(c => c.p < paras.length);
   const t = {k: id, title: title.slice(0, 140), source: source || '', added: Date.now(), paras, pages: paginate(paras), page: 0, para: 0, chapters: chs, marks: [], pv: 2};
   t.fp = fingerprint(t.title, paras);
   if (extra) Object.assign(t, extra);
   const pr = S.progress.get(t.fp); if (pr) applyProgress(t, pr); // already reading this book on another device
   await Store.put('texts', t);
+  const lk = libKey(t); if (lk && libHidden.delete(lk)) await saveHidden();
+  if (lk && !S.lib.has(lk)) { S.lib.set(lk, {k: lk, ti: t.title, d: Date.now()}); await saveLib(); }
   await refreshLibrary();
-  openText(id);
+  if (!quiet) openText(id);
+}
+/* ---------------- synced library: starter-shelf books and web pages appear on all your devices ---------------- */
+// Only the list travels through sync; each device downloads the text itself. The list only grows:
+// deleting a book removes it from this device only (and stops it coming back here).
+const libKey = t => t.shelf ? 'shelf:' + t.shelf : /^https?:\/\//i.test(t.source || '') ? 'web:' + t.source : null;
+let libHidden = new Set(), libFailed = new Map(), libBusy = false;
+async function saveLib() { await Store.put('meta', {k: 'lib', v: [...S.lib.values()]}); Sync.soon(); }
+async function saveHidden() { await Store.put('meta', {k: 'libHidden', v: [...libHidden]}); }
+async function backfillLib() { // books added before this version join the list
+  let n = 0; for (const t of S.texts) { const k = libKey(t); if (k && !S.lib.has(k)) { S.lib.set(k, {k, ti: t.title, d: t.added || Date.now()}); n++; } }
+  if (n) await saveLib();
+}
+function libMissing() { const have = new Set(S.texts.map(libKey).filter(Boolean)); return [...S.lib.values()].filter(e => !have.has(e.k) && !libHidden.has(e.k)); }
+async function fetchLibrary() {
+  if (libBusy) return; const miss = libMissing(); if (!miss.length) { renderLibNote(); return; }
+  if (navigator.onLine === false) { renderLibNote(); return; }
+  libBusy = true; let added = 0;
+  for (const e of miss) {
+    if ((libFailed.get(e.k) || 0) > Date.now() - 10 * 60000) continue; // a failed download waits 10 minutes before trying again
+    try {
+      if (e.k.startsWith('shelf:')) {
+        const id = e.k.slice(6); const r = await fetch('shelf/' + id + '.json'); if (!r.ok) throw new Error(r.status);
+        const d = await r.json(); const x = (SHELF || []).find(y => y.id === id) || {};
+        await addText(d.title, d.paras, 'Starter shelf' + (x.level ? ' · ' + x.level : ''), null, {shelf: id, author: x.author || d.author, src: d.src, noOpen: true});
+      } else await importWeb(e.k.slice(4), true);
+      libFailed.delete(e.k); added++;
+    } catch (err) { libFailed.set(e.k, Date.now()); }
+  }
+  libBusy = false; renderLibNote();
+  if (added) toast(`${added} book${added > 1 ? 's' : ''} from your other devices added to your library`);
+}
+function renderLibNote() {
+  const el = $('#libSyncNote'); if (!el) return; const miss = libMissing();
+  if (!miss.length) { el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = `${miss.length} book${miss.length > 1 ? 's' : ''} from your other devices ${navigator.onLine === false ? 'will download when you are back online' : 'could not be downloaded yet'}: ${miss.slice(0, 3).map(e => esc(e.ti || e.k)).join(', ')}${miss.length > 3 ? '…' : ''}. <button class="linkbtn" id="libRetry">Try again</button>`;
 }
 
 /* ---------------- importers ---------------- */
@@ -432,25 +472,26 @@ function markdownParas(md) {
     .split(/\n\s*\n/).map(p => p.replace(/^#+\s*/, '§ ').replace(/\n/g, ' ').trim())
     .filter(p => p && !/^\|/.test(p) && !/^[=\-|\s]+$/.test(p) && (p.startsWith('§') || /^[—–«"¿¡-]/.test(p) || nWords(p) >= 6) && !/ {4,}/.test(p));
 }
-async function importWeb(url) {
+async function importWeb(url, quiet) {
+  const ex = () => quiet ? {noOpen: true} : undefined;
   if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
   let title = url.replace(/^https?:\/\//, '').slice(0, 60);
   // 1. the page's HTML through a reader service (needs internet), and pull out the article ourselves
   try {
     const r = await fetch('https://r.jina.ai/' + url, {headers: {'X-Return-Format': 'html'}});
-    if (r.ok) { const a = articleParas(await r.text(), url); if (a.paras.filter(p => !p.startsWith('§') && nWords(p) >= 8).join(" ").length > 250) return addText(a.title || title, a.paras, url); }
+    if (r.ok) { const a = articleParas(await r.text(), url); if (a.paras.filter(p => !p.startsWith('§') && nWords(p) >= 8).join(" ").length > 250) return addText(a.title || title, a.paras, url, null, ex()); }
   } catch (e) {}
   // 2. the reader service's own text version
   try {
     const r = await fetch('https://r.jina.ai/' + url, {headers: {'Accept': 'text/plain'}});
-    if (r.ok) { const text = await r.text(); const tm = /^Title:\s*(.+)$/m.exec(text); if (tm) title = tm[1].trim(); const paras = markdownParas(text); if (paras.length) return addText(title, paras, url); }
+    if (r.ok) { const text = await r.text(); const tm = /^Title:\s*(.+)$/m.exec(text); if (tm) title = tm[1].trim(); const paras = markdownParas(text); if (paras.length) return addText(title, paras, url, null, ex()); }
   } catch (e) {}
   // 3. the page directly (works only for sites that allow it)
   let html = null;
   try { const r = await fetch(url); if (r.ok) html = await r.text(); } catch (e) {}
   if (!html) throw new Error('That page could not be fetched. You need internet to import a web page, and some sites block it. You can copy the article text and use Paste text instead.');
   const a = articleParas(html, url);
-  return addText(a.title || title, a.paras, url);
+  return addText(a.title || title, a.paras, url, null, ex());
 }
 function importPlain(title, text, src) {
   const paras = text.replace(/\r/g, '').split(/\n\s*\n|\n(?=\s{2,}|\t)/).map(p => p.replace(/\n/g, ' '));
@@ -528,7 +569,7 @@ function renderLibrary() {
   $('#barTitle').textContent = 'Lector';
   const c = counts();
   $('#stats').innerHTML = `<button id="statBtn" class="stat known" aria-label="Known words and phrases: open Your words"><b>${(c.known + c.phrases).toLocaleString()}</b><span>Known words and phrases</span><i class="go">Your words ›</i></button>`;
-  renderShelf();
+  renderShelf(); renderLibNote();
   const ul = $('#libList'); const cont = $('#continue');
   if (!S.texts.length) { ul.innerHTML = '<li class="note">Nothing here yet. Import a PDF, EPUB or web page above.</li>'; cont.hidden = true; return; }
   const last = S.texts.find(t => t.opened && !t.done);
@@ -964,7 +1005,7 @@ async function restoreBackup(file, mode) {
 
 /* ---------------- merge (used by restore and sync): adds only, newest note wins ---------------- */
 const picksList = () => [...S.lemmaPick].map(([a, b]) => [a, b, S.pickD.get(a) || 0]);
-async function mergeIn(words, phrases, picks, progress = [], hard = []) {
+async function mergeIn(words, phrases, picks, progress = [], hard = [], lib = []) {
   let changed = 0, localNewer = false;
   // Add-only: a known word or saved phrase is never lost in a merge. The only exception is a newer
   // "Not known yet" / "Reset" that you tapped yourself on some device (marked x).
@@ -1015,6 +1056,11 @@ async function mergeIn(words, phrases, picks, progress = [], hard = []) {
   }
   for (const k of S.hard.keys()) if (!seenH.has(k)) localNewer = true;
   if (hardChanged) { await Store.put('meta', {k: 'hard', v: [...S.hard.values()]}); changed++; }
+  // library list: only ever grows
+  let libChanged = false; const seenL = new Set();
+  for (const r of lib) { if (!r || !r.k) continue; seenL.add(r.k); if (!S.lib.has(r.k)) { S.lib.set(r.k, {k: r.k, ti: r.ti || '', d: r.d || 0}); libChanged = true; } }
+  for (const k of S.lib.keys()) if (!seenL.has(k)) localNewer = true;
+  if (libChanged) { await Store.put('meta', {k: 'lib', v: [...S.lib.values()]}); setTimeout(fetchLibrary, 0); }
   if (changed) { keyCache.clear(); if (S.cur && !$('#readerView').hidden) { S.tokens.forEach(t => t.k = keyFor(t.w)); refreshColours(); } }
   return {changed: changed + (progChanged ? 1 : 0), localNewer};
 }
@@ -1044,7 +1090,7 @@ const Sync = {
   },
   pack() {
     const arr = m => [...m.values()].map(r => r.x ? [r.k, r.s, r.t || '', r.d || 0, 1] : [r.k, r.s, r.t || '', r.d || 0]);
-    return JSON.stringify({app: 'lector', v: 1, at: new Date().toISOString(), w: arr(S.words), p: arr(S.phrases), lp: picksList(), b: [...S.progress.values()], h: [...S.hard.values()]});
+    return JSON.stringify({app: 'lector', v: 1, at: new Date().toISOString(), w: arr(S.words), p: arr(S.phrases), lp: picksList(), b: [...S.progress.values()], h: [...S.hard.values()], l: [...S.lib.values()]});
   },
   async run() {
     if (!this.on()) return;
@@ -1059,7 +1105,7 @@ const Sync = {
         if (!f) throw new Error('The sync file is missing from your gist.');
         const txt = f.truncated ? await (await fetch(f.raw_url, {cache: 'no-store'})).text() : f.content;
         const d = JSON.parse(txt || '{}'); const un = a => (a || []).map(([k, s, t, dd, x]) => ({k, s, t, d: dd, x}));
-        res = await mergeIn(un(d.w), un(d.p), d.lp || [], d.b || [], d.h || []);
+        res = await mergeIn(un(d.w), un(d.p), d.lp || [], d.b || [], d.h || [], d.l || []);
       }
       if (!this.gistId) { const g = await this.api('/gists', {method: 'POST', body: JSON.stringify({description: this.DESC, public: false, files: {[this.FILE]: {content: this.pack()}}})}); this.gistId = g.id; }
       else if (res.localNewer) {
@@ -1135,7 +1181,7 @@ function wire() {
     if (t.dataset.lv) { shelfLv = t.dataset.lv; try { localStorage.setItem('shelfLv', shelfLv); } catch (e) {} return renderShelf(); }
     if (t.dataset.open) return openText(t.dataset.open);
     if (t.dataset.del) {
-      if (t.dataset.armed) { await Store.del('texts', t.dataset.del); return refreshLibrary(); }
+      if (t.dataset.armed) { const gone = S.texts.find(x => x.k === t.dataset.del); const lk = gone && libKey(gone); if (lk) { libHidden.add(lk); await saveHidden(); } await Store.del('texts', t.dataset.del); return refreshLibrary(); }
       t.dataset.armed = '1'; t.textContent = 'Tap again to delete'; setTimeout(() => { if (t.isConnected) { delete t.dataset.armed; t.textContent = 'Delete'; } }, 3000); return;
     }
     if (t.classList.contains('w')) {
@@ -1180,6 +1226,7 @@ function wire() {
     if (t.id === 'unsavePh') { const k = $('#sheet').dataset.key; await setStatus(k, 0, true); refreshColours(); return renderSheet(); }
     if (t.id === 'knowEach') return knowEachWord();
     if (t.id === 'hardBtn') return toggleHard();
+    if (t.id === 'libRetry') { libFailed.clear(); return fetchLibrary(); }
     if (t.id === 'unhard') { const k = $('#sheet').dataset.key; await setHard(k, false); renderWords(); return wordSheet(k, false); }
     if (t.dataset.hardgo) return openHard(t.dataset.hardgo);
     if (t.dataset.lemma) { // user picked which word this form belongs to
@@ -1299,15 +1346,15 @@ async function boot() {
   await Store.open();
   const [ws, ps, meta] = await Promise.all([Store.all('words'), Store.all('phrases'), Store.all('meta')]);
   ws.forEach(r => S.words.set(r.k, r)); ps.forEach(r => S.phrases.set(r.k, r));
-  for (const m of meta) { if (m.k === 'settings') Object.assign(S.settings, m.v); if (m.k === 'lemmaPick') m.v.forEach(([a, b, d]) => { S.lemmaPick.set(a, b); S.pickD.set(a, d || 0); }); if (m.k === 'progress') m.v.forEach(r => S.progress.set(r.k, r)); if (m.k === 'hard') m.v.forEach(r => S.hard.set(r.k, r)); }
+  for (const m of meta) { if (m.k === 'settings') Object.assign(S.settings, m.v); if (m.k === 'lemmaPick') m.v.forEach(([a, b, d]) => { S.lemmaPick.set(a, b); S.pickD.set(a, d || 0); }); if (m.k === 'progress') m.v.forEach(r => S.progress.set(r.k, r)); if (m.k === 'hard') m.v.forEach(r => S.hard.set(r.k, r)); if (m.k === 'lib') m.v.forEach(r => S.lib.set(r.k, r)); if (m.k === 'libHidden') libHidden = new Set(m.v); }
   await Sync.load();
   $('#appVer').textContent = 'Lector v' + VERSION;
   wire();
   await refreshLibrary();
-  loadShelf();
+  loadShelf().then(async () => { await backfillLib(); fetchLibrary(); });
   Sync.show();
   if (Sync.on()) Sync.run();
-  window.addEventListener('online', () => Sync.soon(500));
+  window.addEventListener('online', () => { Sync.soon(500); setTimeout(fetchLibrary, 1500); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Sync.soon(300); else { if (S.cur && !$('#readerView').hidden) { onScrollSave(); saveProgress(S.cur, true); } if (Sync.timer) { clearTimeout(Sync.timer); Sync.run(); } } });
   setInterval(() => { if (document.visibilityState === 'visible') { Sync.show(); Sync.soon(0); } }, 120000);
   if (!S.texts.length && !meta.some(m => m.k === 'seeded')) {

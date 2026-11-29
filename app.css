@@ -172,3 +172,4 @@ body.sheetOpen #toast{bottom:calc(min(55vh,560px) + 12px)}
 #shelfBox[open]>summary::after{content:'Hide ▴'}
 #shelfBox>summary{padding:6px 0}
 #shelfBox{margin-top:18px}
+.linkbtn{background:none;border:0;padding:0;color:var(--accent);font:inherit;text-decoration:underline;cursor:pointer}
