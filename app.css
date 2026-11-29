@@ -59,7 +59,7 @@ h2{font-size:15px;color:var(--muted);font-weight:600;margin:24px 0 10px}
 .pageNav{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0}
 .pageNav span{color:var(--muted);font-size:14px;white-space:nowrap}
 #scrim{position:fixed;inset:0;background:rgba(0,0,0,.25);z-index:9}
-.sheet{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--bg);border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.12);max-height:62vh;overflow-y:auto;padding:14px max(16px,env(safe-area-inset-left,0px)) calc(16px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-right,0px))}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--bg);border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.12);max-height:55vh;overflow-y:auto;padding:14px max(16px,env(safe-area-inset-left,0px)) calc(16px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-right,0px))}
 .sheet>div{max-width:680px;margin:0 auto}
 .modal{max-height:88vh;z-index:11}
 .sh-head{display:flex;align-items:flex-start;gap:8px}
@@ -107,3 +107,30 @@ h2{font-size:15px;color:var(--muted);font-weight:600;margin:24px 0 10px}
 #toast button{background:transparent;color:#7db4ff;border:0;font-weight:700;min-height:36px;padding:4px 6px}
 .common h2{margin-top:16px}
 .common .row button{flex:1 1 20%}
+
+/* reading: room below the text while the meaning panel is open, so any word can be scrolled above it */
+body.sheetOpen #readerView{padding-bottom:calc(58vh + 20px)}
+.chapnow{font-size:13px;color:var(--muted);margin:0 0 6px;min-height:1em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#barRight button.on{background:rgba(255,255,255,.22)}
+.contCard{display:block;width:100%;text-align:left;padding:14px 16px;margin:12px 0 4px;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:inherit;font:inherit}
+.contCard .lbl{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--accent);font-weight:700;margin-bottom:2px}
+.contCard b{display:block;font-size:17px;margin-bottom:2px}
+.contCard span{font-size:14px;color:var(--muted)}
+.contCard .meter{margin-top:8px}
+.tip{background:var(--new);padding:10px 12px;border-radius:10px}
+.where{font-size:14px;color:var(--muted);margin:2px 0 8px}
+.jump{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.jump input[type=range]{flex:1;min-width:0}
+.jump input[type=number]{width:72px;font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px}
+.tabs{display:flex;gap:6px;margin:6px 0 10px}
+.tabs button{flex:1;padding:8px 6px;border-radius:10px;border:1px solid var(--line);background:transparent;color:inherit;font:inherit;font-size:14px}
+.tabs button.on{background:var(--bar);color:var(--barInk);border-color:var(--bar)}
+ul.toc{list-style:none;margin:0;padding:0;max-height:42vh;overflow-y:auto}
+ul.toc li{display:flex;gap:6px;border-bottom:1px solid var(--line)}
+ul.toc li button{flex:1;display:flex;justify-content:space-between;gap:10px;align-items:baseline;text-align:left;padding:11px 4px;background:none;border:0;color:inherit;font:inherit;font-size:15px}
+ul.toc li button.here{font-weight:700}
+ul.toc li button small{color:var(--muted);white-space:nowrap}
+ul.toc li button.x{flex:0 0 auto;color:var(--muted)}
+ul.toc mark{background:var(--l1);border-radius:3px}
+.fsrow{align-items:center;margin-top:12px}
+#doneBtn:disabled{opacity:.6}
