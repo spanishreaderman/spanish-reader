@@ -133,3 +133,19 @@ La=L('320'); a=find(La,r'^Prólogo$'); e=find(La,r'^End of the Project',a)
 add('lazarillo','Lazarillo de Tormes','Anónimo (1554)',G(320),paras(La[a:e],heads=('Prólogo',)),'Sixteenth-century Spanish, with some old spellings.')
 json.dump(SHELF,open(O+'_ids.json','w'))
 print(len(SHELF))
+
+# ---- Laval, Cuentos populares en Chile (1923): folk versions of classic tale types
+C=L('63424')
+def laval(num,id,title):
+    a=find(C,r'^%d\. '%num,60); e=find(C,r'^%d\. '%(num+1),a+1)
+    ps=paras(C[a+1:e]); ps=[re.sub(r'\[[A-Z]\]|\{\*\}','',p) for p in ps]
+    add(id,title,'Ramón A. Laval, Cuentos populares en Chile, 1923',G(63424),ps,'Folk tale written down as it was told in Chile around 1910, so some words are Chilean and spoken.')
+laval(14,'medio-pollo','El medio pollo')
+laval(11,'minique','El Miñique')
+laval(24,'gallarin','Gallarín y el gigante')
+laval(23,'sapita','La sapita encantada')
+laval(2,'pescadito','El pescadito encantado')
+# ---- Las mil noches y una noche, t. 1 (Blasco Ibáñez's Spanish translation of Mardrus)
+K=L('47287'); a=find(K,r'^HISTORIA DEL PESCADOR Y EL EFRIT$',1000); e=find(K,r'^HISTORIA DEL MANDADERO',a+1)
+add('pescador-efrit','El pescador y el efrit','Las mil noches y una noche, t. 1 (trad. Vicente Blasco Ibáñez)',G(47287),paras(K[a+1:e]),'From The Thousand and One Nights. Includes the stories told inside it, as Scheherazade tells them night by night.')
+json.dump(SHELF,open(O+'_ids.json','w'))
