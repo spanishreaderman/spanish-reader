@@ -200,7 +200,7 @@ body.reading{--navH:calc(56px + env(safe-area-inset-bottom,0px))}
 body.reading .pageNav{position:fixed;left:0;right:0;bottom:0;z-index:11;margin:0;background:var(--bg);border-top:1px solid var(--line);padding:6px max(12px,env(safe-area-inset-left,0px)) calc(6px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-right,0px));box-sizing:border-box;height:var(--navH);justify-content:center}
 body.reading .pageNav button{flex:1 1 0;max-width:260px;min-height:44px;font-size:16px;font-weight:600;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 body.reading .pageNav span{flex:0 1 auto;text-align:center;font-size:13px;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
-body.reading #readerView{padding-bottom:calc(var(--navH) + 24px)}
+body.reading #readerView{padding-bottom:calc(var(--navH) + 12px)}
 body.reading #sheet{bottom:var(--navH);padding-bottom:10px;max-height:calc(55vh - 56px);box-shadow:0 -6px 24px rgba(0,0,0,.12)}
 body.reading #sheet:not(.mini){height:min(calc(55vh - 56px),560px)}
 body.reading #sheet.mini{padding-bottom:8px;max-height:40vh}
@@ -220,3 +220,8 @@ body.reading{position:fixed;inset:0;height:100%;overflow:hidden;display:flex;fle
 body.reading #bar{position:relative;flex:none}
 body.reading #readerView{flex:1 1 auto;min-height:0;max-width:none;width:100%;box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-left:max(16px,env(safe-area-inset-left,0px),calc((100% - 648px) / 2));padding-right:max(16px,env(safe-area-inset-right,0px),calc((100% - 648px) / 2))}
 body.reading .pageNav button:active{transform:none}
+/* slimmer page bar: 44px of buttons, sitting low in the home-indicator area instead of above it */
+body.reading{--navPadB:max(4px,calc(env(safe-area-inset-bottom,0px) - 12px));--navH:calc(46px + var(--navPadB))}
+body.reading .pageNav{padding-top:4px;padding-bottom:var(--navPadB)}
+body.reading .pageNav button{min-height:38px;padding:4px 8px;font-size:15px}
+
