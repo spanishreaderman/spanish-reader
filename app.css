@@ -28,7 +28,7 @@ input,select,textarea{border:1px solid var(--line);border-radius:10px;padding:10
 .view{max-width:680px;margin:0 auto;padding:16px max(16px,env(safe-area-inset-left,0px)) calc(40px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-right,0px))}
 h2{font-size:15px;color:var(--muted);font-weight:600;margin:24px 0 10px}
 .note{color:var(--muted);font-size:14px}
-.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.stats{display:grid;grid-template-columns:1fr;gap:10px}
 .stat{background:var(--panel);border-radius:12px;padding:12px}
 .stat b{display:block;font-size:28px;line-height:1.1;font-variant-numeric:tabular-nums}
 .stat span{font-size:13px;color:var(--muted)}
