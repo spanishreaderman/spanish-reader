@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.1'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.2'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -762,14 +762,45 @@ async function translateOnline(text, out) {
 }
 
 /* ---------------- words view ---------------- */
+// How often each word (by dictionary form) appears across all imported texts. Cached until texts change.
+let freqCache = null;
+function textSig() { return S.texts.map(t => t.id + ':' + (t.paras ? t.paras.length : 0)).join('|') + (Dict.ready ? '+' : '-'); }
+function textFreq() {
+  const sig = textSig();
+  if (freqCache && freqCache.sig === sig) return freqCache.m;
+  const m = new Map(); let low = '';
+  for (const t of S.texts) for (const p of t.paras || []) { low += p.toLowerCase() + '\n'; for (const w of p.match(WORD_RE) || []) { const k = keyFor(w); m.set(k, (m.get(k) || 0) + 1); } }
+  freqCache = {sig, m, low, ph: new Map()};
+  return m;
+}
+function phraseCount(k) {
+  textFreq(); const c = freqCache.ph; if (c.has(k)) return c.get(k);
+  let n = 0, i = 0; const s = freqCache.low;
+  while ((i = s.indexOf(k, i)) !== -1) { n++; i += k.length; }
+  c.set(k, n); return n;
+}
 function renderWords() {
   const f = $('#wordFilter').value; const q = fold($('#wordSearch').value.trim());
   const src = f === 'phrases' ? [...S.phrases.values()] : [...S.words.values()];
   const keep = r => f === 'phrases' ? r.s > 0 : f === 'known' ? isKnown(r.s) : r.s >= 1 && r.s <= 4;
-  const list = src.filter(r => keep(r) && (!q || fold(r.k).includes(q))).sort((a, b) => (b.d || 0) - (a.d || 0));
+  const sort = $('#wordSort').value, ph = f === 'phrases';
+  let list = src.filter(r => keep(r) && (!q || fold(r.k).includes(q))).sort((a, b) => (b.d || 0) - (a.d || 0));
+  let hint = () => '';
+  if (sort === 'texts') {
+    const fr = textFreq(); const n = r => ph ? phraseCount(r.k) : (fr.get(r.k) || 0);
+    const c = new Map(list.map(r => [r.k, n(r)]));
+    list.sort((a, b) => c.get(b.k) - c.get(a.k));
+    hint = r => c.get(r.k) ? c.get(r.k).toLocaleString() + '×' : '';
+  } else if (sort === 'spanish') {
+    // a phrase is as common as its rarest word; words missing from the list (like "la") are skipped
+    const rk = r => { if (!ph) return rankOf(r.k); const rs = r.k.split(' ').map(w => Math.min(rankOf(w), rankOf(keyFor(w)))).filter(x => x < 1e9); return rs.length ? Math.max(...rs) : 1e9; };
+    const c = new Map(list.map(r => [r.k, rk(r)]));
+    list.sort((a, b) => c.get(a.k) - c.get(b.k));
+    hint = r => c.get(r.k) < 1e9 ? '#' + (c.get(r.k) + 1).toLocaleString() : '';
+  }
   const lab = s => f === 'phrases' ? 'saved' : isKnown(s) ? '✓ known' : 'not known';
   const cls = s => s >= 1 && s <= 4 ? 'sl' : '';
-  $('#wordList').innerHTML = list.slice(0, 400).map(r => `<li><span class="k" data-wk="${esc(r.k)}" data-ph="${f === 'phrases' ? 1 : ''}">${esc(r.k)}</span><span class="g">${esc(r.t || (f === 'phrases' ? (lookupPhrase(r.k.split(' ')) || {defs: [['', '']]}).defs[0][1] : shortGloss(r.k)))}</span><span class="b ${cls(r.s)}">${lab(r.s)}</span></li>`).join('')
+  $('#wordList').innerHTML = list.slice(0, 400).map(r => `<li><span class="k" data-wk="${esc(r.k)}" data-ph="${f === 'phrases' ? 1 : ''}">${esc(r.k)}</span><span class="g">${esc(r.t || (f === 'phrases' ? (lookupPhrase(r.k.split(' ')) || {defs: [['', '']]}).defs[0][1] : shortGloss(r.k)))}</span>${hint(r) ? `<span class="n">${hint(r)}</span>` : ''}<span class="b ${cls(r.s)}">${lab(r.s)}</span></li>`).join('')
     + (list.length > 400 ? `<li class="note">and ${list.length - 400} more. Search to find one.</li>` : '')
     + (!list.length ? '<li class="note">No words here yet.</li>' : '');
 }
@@ -1052,7 +1083,7 @@ function wire() {
     if (e.target.id === 'restoreInput' && e.target.files[0]) {
       try { $('#bkMsg').textContent = 'Restoring…'; $('#bkMsg').textContent = await restoreBackup(e.target.files[0], e.target.dataset.mode); e.target.value = ''; } catch (err) { $('#bkMsg').innerHTML = '<span class="err">' + esc(err.message) + '</span>'; }
     }
-    if (e.target.id === 'wordFilter') renderWords();
+    if (e.target.id === 'wordFilter' || e.target.id === 'wordSort') renderWords();
   });
   $('#wordSearch').addEventListener('input', renderWords);
   let findT = null;

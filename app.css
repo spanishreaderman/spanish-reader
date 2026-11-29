@@ -90,6 +90,8 @@ h2{font-size:15px;color:var(--muted);font-weight:600;margin:24px 0 10px}
 .wlist .g{flex:1;color:var(--muted);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wlist .b{font-size:13px;border-radius:6px;padding:2px 8px;white-space:nowrap}
 .filters{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px}
+#wordSort{grid-column:1/-1}
+.wlist .n{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .bulk{margin-top:20px}
 .bulk summary{cursor:pointer;color:var(--accent);padding:8px 0}
 .bulk textarea{margin:8px 0}
