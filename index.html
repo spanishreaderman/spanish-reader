@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Lector Spanish Reader</title>
+<meta name="theme-color" content="#16324f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Lector">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="bar">
+  <button id="backBtn" class="iconbtn" hidden aria-label="Back to library">‹</button>
+  <h1 id="barTitle">Lector</h1>
+  <div id="barRight"></div>
+</header>
+
+<main id="libraryView" class="view">
+  <section class="stats" id="stats"></section>
+  <div id="dictStatus" class="note"></div>
+  <section class="importRow">
+    <h2>Add something to read</h2>
+    <div class="importBtns">
+      <button data-imp="pdf">PDF</button>
+      <button data-imp="epub">EPUB book</button>
+      <button data-imp="web">Web page</button>
+      <button data-imp="paste">Paste text</button>
+      <button data-imp="txt">Text file</button>
+    </div>
+    <input type="file" id="fileInput" hidden>
+  </section>
+  <section>
+    <h2>Library</h2>
+    <ul id="libList" class="lib"></ul>
+  </section>
+  <section class="toolsRow">
+    <button id="wordsBtn" class="ghost">Your words</button>
+    <button id="backupBtn" class="ghost">Back up / restore</button>
+  </section>
+</main>
+
+<main id="readerView" class="view" hidden>
+  <article id="page" class="page" lang="es"></article>
+  <div class="pageNav">
+    <button id="prevBtn" class="ghost">‹ Previous</button>
+    <span id="pageNum"></span>
+    <button id="nextBtn" class="ghost">Next ›</button>
+  </div>
+  <button id="doneBtn" class="primary wide"></button>
+</main>
+
+<main id="wordsView" class="view" hidden>
+  <div class="filters">
+    <input id="wordSearch" type="search" placeholder="Search your words" autocomplete="off" autocapitalize="off">
+    <select id="wordFilter">
+      <option value="learning">Learning (1 to 4)</option>
+      <option value="known">Known</option>
+      <option value="ignored">Ignored</option>
+      <option value="phrases">Phrases</option>
+    </select>
+  </div>
+  <ul id="wordList" class="wlist"></ul>
+  <details class="bulk">
+    <summary>Already know some words? Add them in bulk</summary>
+    <p class="note">Paste words separated by spaces, commas or new lines. Each one, and all its conjugations, will be marked Known.</p>
+    <textarea id="bulkText" rows="5" placeholder="casa, perro, hablar, comer"></textarea>
+    <button id="bulkBtn" class="primary">Mark as known</button>
+  </details>
+</main>
+
+<div id="scrim" hidden></div>
+<section id="sheet" class="sheet" hidden aria-live="polite"></section>
+<section id="modal" class="sheet modal" hidden></section>
+<div id="toast" hidden></div>
+
+<script src="vendor/jszip.min.js"></script>
+<script src="vendor/pdf.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
