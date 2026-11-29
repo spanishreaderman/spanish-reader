@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.12'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.13'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -729,13 +729,13 @@ async function knowEachWord() {
   const now = Date.now(); const prev = ks.map(k => S.words.get(k) ? {...S.words.get(k)} : null);
   const recs = ks.map(k => { if (!S.session.has(k)) S.session.set(k, statusOf(k)); const r = S.words.get(k) || {k, t: ''}; r.s = KNOWN; r.d = now; S.words.set(k, r); return r; });
   if (recs.length) { await Store.putMany('words', recs); Sync.soon(); }
-  closeSheet(); refreshColours();
+  refreshColours(); if (S.sel) renderSheet();
   toast(recs.length ? `${recs.length} word${recs.length > 1 ? 's' : ''} marked known` : 'You already know every word here', recs.length ? 'Undo' : undefined, recs.length ? async () => { ks.forEach(k => S.session.delete(k)); await undoMark(ks, prev); } : undefined);
 }
 async function undoMark(ks, prev) { // put words back exactly as they were before a bulk mark
   const now = Date.now(); const recs = ks.map((k, i) => { const r = prev[i] ? {...prev[i], d: now} : {k, s: 0, t: '', d: now}; if (!isKnown(r.s)) r.x = 1; S.words.set(k, r); return r; });
   await Store.putMany('words', recs); Sync.soon();
-  if (S.cur && !$('#readerView').hidden) refreshColours(); if (!$('#wordsView').hidden) renderWords(); if (!$('#libraryView').hidden) renderLibrary();
+  if (S.cur && !$('#readerView').hidden) { refreshColours(); if (S.sel && !$('#sheet').hidden) renderSheet(); } if (!$('#wordsView').hidden) renderWords(); if (!$('#libraryView').hidden) renderLibrary();
   toast('Undone');
 }
 async function finishPage() {
@@ -783,18 +783,18 @@ async function quickTap(i) { // quick mode: one tap = known, tap again = not kno
 let lastTap = null;
 async function dblKnown(i, prev) {
   if (dictBusy()) return;
-  const k = S.tokens[i].k; closeSheet();
-  if (S.tokens[i].name || isKnown(statusOf(k))) { refreshColours(); return; }
+  const k = S.tokens[i].k; S.sel = {a: i, b: i}; markSel(); // the bar stays open on this word
+  if (S.tokens[i].name || isKnown(statusOf(k))) { refreshColours(); renderSheet(); return; }
   if (!S.session.has(k)) S.session.set(k, prev ? prev.s : 0);
-  await setStatus(k, KNOWN); refreshColours();
+  await setStatus(k, KNOWN); refreshColours(); if (S.sel && S.sel.a === i) renderSheet();
   toast(`“${S.tokens[i].w}” marked known`, 'Undo', async () => { S.session.delete(k); await undoMark([k], [prev]); });
 }
 async function toggleHard() {
   const sh = $('#sheet'); if (sh.hidden || sh.dataset.phrase || !S.sel) return;
   const i = S.sel.a, k = S.tokens[i].k, on = !isHard(k);
   await setHard(k, on, i); refreshColours();
-  if (on) { closeSheet(); toast(`“${S.tokens[i].w}” added to hard words`, 'Undo', async () => { await setHard(k, false); refreshColours(); }); }
-  else renderSheet();
+  renderSheet();
+  if (on) toast(`“${S.tokens[i].w}” added to hard words`, 'Undo', async () => { await setHard(k, false); refreshColours(); if (S.sel && !$('#sheet').hidden && $('#sheet').dataset.key === k) renderSheet(); });
 }
 async function openHard(k) { // open the book where a hard word was found, at that paragraph
   const h = S.hard.get(k); const t = h && S.texts.find(x => x.fp === h.b);
@@ -826,8 +826,38 @@ function defsHtml(defs) {
   let first = true;
   return '<ul class="defs">' + defs.map(p => p.slice(1).map(g => { const h = `<li${first ? ' class="gloss1"' : ''}><em>${esc(p[0])}</em>${esc(g)}</li>`; first = false; return h; }).join('')).join('') + '</ul>';
 }
-function renderSheet() {
+// The meaning panel is a slim bar docked at the bottom by default; tap it for the full panel. The choice is remembered.
+let sheetBig = false; try { sheetBig = localStorage.getItem('sheetBig') === '1'; } catch (e) {}
+function setSheetBig(on) { sheetBig = on; try { localStorage.setItem('sheetBig', on ? '1' : '0'); } catch (e) {} if (S.sel && !$('#readerView').hidden) renderSheet(); }
+function renderMini() {
   const sh = $('#sheet'); const one = S.sel.a === S.sel.b; const tok = S.tokens[S.sel.a];
+  let k, gl, btns, isPhrase = !one;
+  if (one) {
+    k = tok.k; const s = statusOf(k); const low = tok.w.toLowerCase();
+    gl = esc(shortGloss(k) || 'not in the offline dictionary') + (k !== low ? ` <span class="mini-lm">(${esc(k)})</span>` : '');
+    btns = `<button class="bk${isKnown(s) ? ' on' : ''}" data-st="${KNOWN}">${isKnown(s) ? '✓ Known' : 'Known'} <kbd>A</kbd></button>`
+      + (isKnown(s) ? `<button class="b1" data-st="1">Not known</button>` : '')
+      + `<button id="hardBtn" class="bh${isHard(k) ? ' on' : ''}">${isHard(k) ? '✓ Hard' : 'Hard'} <kbd>E</kbd></button><button id="say" aria-label="Listen">🔊</button>`;
+  } else {
+    k = phraseText().toLowerCase(); const s = S.phrases.has(k) ? S.phrases.get(k).s : 0;
+    gl = '<span id="phEn">Translating…</span>';
+    btns = `<button class="b1${s > 0 ? ' on' : ''}" data-st="1">${s > 0 ? '✓ Saved' : 'Save phrase'} <kbd>P</kbd></button><button class="bk" id="knowEach">Know each word <kbd>A</kbd></button><button id="say" aria-label="Listen">🔊</button>`;
+  }
+  sh.innerHTML = `<div><div class="mini-top"><button class="mini-main" id="shExpand" aria-label="Show the full meaning"><span class="mini-w">${esc(one ? tok.w : phraseText())}</span><span class="mini-gl">${gl}</span><span class="mini-up" aria-hidden="true">⌃</span></button><button id="shClose" aria-label="Close">✕</button></div><div class="mini-btns">${btns}</div></div>`;
+  sh.classList.add('mini'); sh.dataset.key = k; sh.dataset.phrase = isPhrase ? '1' : '';
+  sh.hidden = false; document.body.classList.add('sheetOpen', 'sheetMini');
+  if (isPhrase) phraseTranslation(phraseText(), k);
+  keepSelVisible();
+}
+function keepSelVisible() {
+  const sh = $('#sheet'); const el = $('#page').querySelectorAll('.w')[S.sel.a];
+  if (el) { const r = el.getBoundingClientRect(); const top = window.innerHeight - sh.offsetHeight; if (r.bottom > top - 10) window.scrollBy({top: r.bottom - top + 40, behavior: 'smooth'}); }
+}
+function renderSheet() {
+  if (!S.sel) return;
+  if (!sheetBig) return renderMini();
+  const sh = $('#sheet'); const one = S.sel.a === S.sel.b; const tok = S.tokens[S.sel.a];
+  sh.classList.remove('mini'); document.body.classList.remove('sheetMini');
   let body = '', k, isPhrase = !one, s;
   if (one) {
     k = tok.k; s = statusOf(k);
@@ -846,7 +876,7 @@ function renderSheet() {
   const rec = (isPhrase ? S.phrases : S.words).get(k);
   const levels = isPhrase ? [[1, 'Save phrase', 'b1', s > 0], [0, 'Not saved', '', s === 0]] : [[KNOWN, '✓ I know it', 'bk', isKnown(s)], [1, 'Not known yet', 'b1', !isKnown(s)]];
   sh.innerHTML = `<div>
-   <div class="sh-head"><div class="sh-word">${esc(one ? tok.w : phraseText())}</div><button id="say" aria-label="Listen">Listen</button><button id="shClose" aria-label="Close">✕</button></div>
+   <div class="sh-head"><div class="sh-word">${esc(one ? tok.w : phraseText())}</div><button id="say" aria-label="Listen">Listen</button><button id="shShrink" aria-label="Make the panel small">⌄</button><button id="shClose" aria-label="Close">✕</button></div>
    ${body}
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}" autocomplete="off">
    ${isPhrase
@@ -858,11 +888,9 @@ function renderSheet() {
   sh.dataset.key = k; sh.dataset.phrase = isPhrase ? '1' : '';
   sh.hidden = false; document.body.classList.add('sheetOpen');
   if (isPhrase) phraseTranslation(phraseText(), k);
-  // keep selection visible above the sheet (the page has extra space at the bottom while the sheet is open)
-  const el = $('#page').querySelectorAll('.w')[S.sel.a];
-  if (el) { const r = el.getBoundingClientRect(); const top = window.innerHeight - sh.offsetHeight; if (r.bottom > top - 10) window.scrollBy({top: r.bottom - top + 40, behavior: 'smooth'}); }
+  keepSelVisible(); // the page has extra space at the bottom while the sheet is open
 }
-function closeSheet() { $('#sheet').hidden = true; document.body.classList.remove('sheetOpen'); S.sel = null; if (!$('#readerView').hidden) markSel(); }
+function closeSheet() { $('#sheet').hidden = true; document.body.classList.remove('sheetOpen', 'sheetMini'); S.sel = null; if (!$('#readerView').hidden) markSel(); }
 function speak(text) {
   try {
     speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'es-ES'; u.rate = 0.9;
@@ -882,9 +910,11 @@ async function mtFetch(text) {
 async function phraseTranslation(text, key) {
   const out = () => { const el = $('#phEn'); return el && $('#sheet').dataset.key === key ? el : null; };
   if (trCache.has(text)) { out().textContent = trCache.get(text); return; }
+  const mini = $('#sheet').classList.contains('mini');
+  if (mini && navigator.onLine === false) { out().innerHTML = '<span class="note">Offline: tap here for the word meanings</span>'; return; }
   if (navigator.onLine === false) { out().innerHTML = '<span class="note">Offline: the phrase translation needs internet. The word meanings are below.</span>'; return; }
   try { const tr = await mtFetch(text); const el = out(); if (el) el.textContent = tr; }
-  catch (e) { const el = out(); if (el) el.innerHTML = '<span class="note">The translation service did not answer. The word meanings are below.</span> <a target="_blank" rel="noopener" href="https://translate.google.com/?sl=es&tl=en&text=' + encodeURIComponent(text) + '">Google Translate</a>'; }
+  catch (e) { const el = out(); if (el && mini) { el.innerHTML = '<span class="note">No translation right now: tap here for the word meanings</span>'; return; } if (el) el.innerHTML = '<span class="note">The translation service did not answer. The word meanings are below.</span> <a target="_blank" rel="noopener" href="https://translate.google.com/?sl=es&tl=en&text=' + encodeURIComponent(text) + '">Google Translate</a>'; }
 }
 async function translateOnline(text, out) {
   out.textContent = 'Translating…';
@@ -950,6 +980,7 @@ function wordSheet(k, isPhrase) {
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}">
    <div class="status two">${(isPhrase ? [[1, 'Save phrase', 'b1', s > 0], [0, 'Not saved', '', s === 0]] : [[KNOWN, '✓ I know it', 'bk', isKnown(s)], [1, 'Not known yet', 'b1', !isKnown(s)]]).map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
    <div class="row">${!isPhrase && isHard(k) ? '<button id="unhard" class="bh on">No longer hard</button>' : ''}<button id="forget">Reset to new</button></div></div>`;
+  sh.classList.remove('mini'); document.body.classList.remove('sheetMini');
   sh.dataset.key = k; sh.dataset.phrase = isPhrase ? '1' : ''; sh.hidden = false;
 }
 
@@ -1220,6 +1251,8 @@ function wire() {
       case 'syncNow': return Sync.run();
       case 'syncOff': if (t.dataset.armed) { Sync.token = ''; Sync.gistId = ''; Sync.last = 0; Sync.err = ''; await Sync.save(); Sync.show(); return syncModal(); } t.dataset.armed = '1'; t.textContent = 'Tap again to turn off'; return;
       case 'shClose': return closeSheet();
+      case 'shExpand': return setSheetBig(true);
+      case 'shShrink': return setSheetBig(false);
       case 'say': { const sh = $('#sheet'); return speak(S.sel ? phraseText() : sh.dataset.key); }
       case 'sentSay': return speak(sentenceAround(S.sel.a));
       case 'sentTr': return translateOnline(sentenceAround(S.sel.a), $('#sentEn'));
@@ -1241,7 +1274,7 @@ function wire() {
       const sh = $('#sheet'); const k = sh.dataset.key; const ph = !!sh.dataset.phrase; const v = +t.dataset.st;
       if (!ph) { if (isKnown(v)) { if (!S.session.has(k)) S.session.set(k, statusOf(k)); } else S.session.delete(k); } // marked known this session = yellow
       await setStatus(k, v, ph);
-      if (!$('#readerView').hidden) { refreshColours(); if (isKnown(v)) { closeSheet(); } else renderSheet(); }
+      if (!$('#readerView').hidden) { refreshColours(); renderSheet(); }
       else { renderWords(); wordSheet(k, ph); }
       return;
     }
@@ -1285,7 +1318,7 @@ function wire() {
     // A: mark the word in the open meaning panel as known and close the panel
     if ((e.key === 'a' || e.key === 'A') && !$('#readerView').hidden && !$('#sheet').hidden) {
       if ($('#sheet').dataset.phrase) { e.preventDefault(); knowEachWord(); }
-      else { const kb = $('#sheet [data-st="' + KNOWN + '"]'); if (kb) { e.preventDefault(); kb.click(); closeSheet(); } }
+      else { const kb = $('#sheet [data-st="' + KNOWN + '"]'); if (kb) { e.preventDefault(); kb.click(); } }
     }
     if ((e.key === 'e' || e.key === 'E') && !$('#readerView').hidden && !$('#sheet').hidden && !$('#sheet').dataset.phrase) { e.preventDefault(); toggleHard(); }
     if ((e.key === 'p' || e.key === 'P') && !$('#readerView').hidden && !$('#sheet').hidden && $('#sheet').dataset.phrase) { const pb = $('#sheet [data-st="1"]'); if (pb) { e.preventDefault(); pb.click(); } }

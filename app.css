@@ -173,3 +173,25 @@ body.sheetOpen #toast{bottom:calc(min(55vh,560px) + 12px)}
 #shelfBox>summary{padding:6px 0}
 #shelfBox{margin-top:18px}
 .linkbtn{background:none;border:0;padding:0;color:var(--accent);font:inherit;text-decoration:underline;cursor:pointer}
+/* slim meaning bar (default): about three lines, docked at the bottom, updates as you tap words */
+#sheet.mini{height:auto;max-height:40vh;padding-top:8px;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px));border-radius:12px 12px 0 0}
+.mini-top{display:flex;align-items:stretch;gap:6px}
+.mini-main{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;text-align:left;background:transparent;border:0;padding:2px 26px 2px 0;position:relative;font:inherit;color:inherit;cursor:pointer;min-height:0}
+.mini-w{font-family:Georgia,serif;font-size:20px;font-weight:600;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mini-gl{font-size:15px;line-height:1.3;color:var(--ink);max-width:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.mini-gl .note{font-size:13px}
+.mini-lm{color:var(--muted);font-size:13px}
+.mini-up{position:absolute;right:4px;top:50%;transform:translateY(-50%);color:var(--accent);font-size:16px}
+.mini-top #shClose{flex:none;min-height:36px;padding:4px 12px;align-self:flex-start}
+.mini-btns{display:flex;gap:6px;margin-top:6px}
+.mini-btns button{flex:1 1 0;min-width:0;min-height:38px;padding:6px 4px;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini-btns #say{flex:0 0 48px}
+.mini-btns .b1{background:var(--new)}
+.mini-btns .bk{color:var(--ok)}
+.mini-btns button.on{outline:3px solid var(--accent);outline-offset:-1px}
+.mini-btns .bh{background:transparent;border:1px solid var(--hard)}
+.mini-btns .bh.on{background:var(--hard)}
+#hardBtn{width:auto}
+.status+.row #hardBtn,.row>#hardBtn{width:100%}
+body.sheetOpen.sheetMini #readerView{padding-bottom:calc(40vh + 20px)}
+body.sheetOpen.sheetMini #toast{bottom:calc(150px + env(safe-area-inset-bottom,0px))}
