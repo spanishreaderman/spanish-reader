@@ -1,7 +1,7 @@
 /* Offline support: everything the app needs is cached on first visit.
    Bump V for every app release. Bump DATA only when files in data/ change,
    so phones don't re-download the 15 MB dictionary for every app update. */
-const V = 'lector-v4';
+const V = 'lector-v5';
 const DATA = 'lector-data-v1';
 const APP = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
   'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'vendor/jszip.min.js'];
@@ -21,5 +21,5 @@ self.addEventListener('fetch', e => {
   e.respondWith(caches.match(e.request, {ignoreSearch: true}).then(hit => hit || fetch(e.request).then(r => {
     if (r.ok) { const cp = r.clone(); caches.open(u.pathname.includes('/data/') ? DATA : V).then(c => c.put(e.request, cp)); }
     return r;
-  }).catch(() => caches.match('index.html'))));
+  }).catch(() => e.request.mode === 'navigate' ? caches.match('index.html') : Response.error())));
 });

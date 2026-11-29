@@ -39,6 +39,8 @@ const S = {
   words: new Map(),    // lemma -> {k, s, t, d}
   phrases: new Map(),  // phrase -> {k, s, t, d}
   lemmaPick: new Map(),// surface form -> chosen lemma
+  pickD: new Map(),    // surface form -> when it was chosen (for sync)
+  progress: new Map(), // book fingerprint -> {k, p: paragraph, d, m: bookmarks, f: finished}
   settings: {fs: 21, quick: false},
   texts: [],           // metadata list
   cur: null,           // open text
@@ -70,20 +72,43 @@ async function loadDict() {
       if (i % 8000 === 0) { if (bar()) bar().style.width = (30 + 70 * i / N) + '%'; await new Promise(r => setTimeout(r, 0)); }
     }
     Dict.ready = true; st.textContent = '';
+    await fixEarlyMarks();
     if (S.cur) renderPage();
   } catch (e) {
-    st.innerHTML = '<span class="err">The dictionary could not load (' + esc(e.message) + '). Word colours still work; translations need the dictionary.</span>';
+    Dict.failed = true; if (S.cur) updateDoneBtn();
+    st.innerHTML = '<span class="err">The dictionary could not load (' + esc(e.message) + '). Word colours still work; translations need the dictionary. Close and reopen the app to try again.</span>';
   }
+}
+// older versions could save a spelling (tiene) instead of its dictionary word (tener) if a page was finished
+// before the dictionary had loaded: move those marks onto the dictionary word, once
+async function fixEarlyMarks() {
+  if (S.fixedEarly) return; S.fixedEarly = true;
+  const done = await Store.get('meta', 'fix1'); if (done) return;
+  const now = Date.now(); const put = []; const picked = new Set(S.lemmaPick.values());
+  for (const r of [...S.words.values()]) {
+    if (!r.s || picked.has(r.k)) continue;
+    const own = Dict.dict[r.k]; if (own && !isOnlyFormOf(own)) continue; // a real dictionary word
+    const k = keyFor(r.k); if (k === r.k || !Dict.dict[k]) continue;
+    const lem = S.words.get(k);
+    if (!lem || !lem.s || (lem.d || 0) < (r.d || 0)) { const v = {k, s: r.s, t: (lem && lem.t) || r.t || '', d: now}; S.words.set(k, v); put.push(v); }
+    const z = {k: r.k, s: 0, t: '', d: now}; S.words.set(r.k, z); put.push(z);
+  }
+  if (put.length) { await Store.putMany('words', put); Sync.soon(); }
+  await Store.put('meta', {k: 'fix1', v: put.length});
 }
 const rankOf = w => Dict.rank.has(w) ? Dict.rank.get(w) : 1e9;
 const FORM_OF = /\b(plural|feminine|masculine|singular|form|inflection|participle|gerund|diminutive|augmentative|superlative|spelling)\b[^"]* of "?[^"]+"?$/i;
 function isOnlyFormOf(entry) { return entry.every(p => p.slice(1).every(g => FORM_OF.test(g))); }
 const stripAcc = s => s.replace(/[áéíóú]/g, c => 'aeiou'['áéíóú'.indexOf(c)]);
+const isVerb = l => /(ar|er|ir|ír)(se)?$/.test(l);
+// very common spellings where the frequency order picks the wrong word
+const PREFER = {'le': 'le', 'sé': 'saber', 've': 'ver', 'tu': 'tu', 'una': 'uno', 'río': 'río', 'siéntate': 'sentar', 'siéntese': 'sentar', 'siéntense': 'sentar', 'sentaos': 'sentar'};
 function lemmasOf(w) {
   const out = [];
   const own = Dict.dict && Dict.dict[w];
-  const fl = Dict.forms.get(w); const from = fl ? (typeof fl === 'string' ? [fl] : fl) : [];
-  if (own && !isOnlyFormOf(own)) out.push(w);
+  const fl = Dict.forms.get(w); let from = fl ? (typeof fl === 'string' ? [fl] : fl) : [];
+  const ownReal = own && !isOnlyFormOf(own);
+  if (ownReal) { out.push(w); from = from.filter(isVerb); } // madre is its own word, not a form of padre; él is not a form of ella
   for (const l of from) if (!out.includes(l)) out.push(l);
   out.sort((a, b) => rankOf(a) - rankOf(b));
   if (!out.length && own) out.push(w);
@@ -93,12 +118,13 @@ function candidates(raw) {
   const w = raw.toLowerCase().normalize('NFC').replace(/’/g, "'");
   if (!Dict.ready) return [w];
   let c = lemmasOf(w);
+  if (PREFER[w]) c = [PREFER[w], ...c.filter(x => x !== PREFER[w])];
   if (!c.length) { // clitic pronouns attached to verbs: dámelo, decirte, comiéndoselo
     let base = w;
     for (let i = 0; i < 3 && !c.length; i++) {
       const m = /^(.{2,}?)(nos|los|las|les|me|te|se|os|lo|la|le)$/.exec(base);
       if (!m) break; base = m[1];
-      for (const b of [base, stripAcc(base)]) { c = lemmasOf(b).filter(l => /(ar|er|ir|ír)(se)?$/.test(l)); if (c.length) break; }
+      for (const b of [base, stripAcc(base)]) { c = lemmasOf(b).filter(isVerb); if (c.length) break; }
     }
   }
   return c.length ? c : [w];
@@ -130,41 +156,74 @@ async function setNote(k, t, isPhrase) {
 }
 
 /* ---------------- text model ---------------- */
-function splitLong(paras) { // keep paragraphs manageable for paging
+// paragraphs are strings; '§ ' marks a heading; '\n' inside a paragraph is a line break (poems, letters)
+const LIG = {'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl', 'ﬃ': 'ffi', 'ﬄ': 'ffl', 'ﬅ': 'st', 'ﬆ': 'st'};
+const cleanText = s => String(s).normalize('NFC').replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, '').replace(/[\uFB00-\uFB06]/g, c => LIG[c] || c).replace(/[\u00A0\u2009\u202F]/g, ' ');
+const nWords = p => (p.match(/\S+/g) || []).length;
+function splitLong(paras, map = []) { // tidy whitespace and keep paragraphs manageable for paging; map[old index] = new index
   const out = [];
-  for (let p of paras) {
-    p = p.replace(/\s+/g, ' ').trim(); if (!p) continue;
-    const words = p.split(' ');
-    if (words.length <= 220) { out.push(p); continue; }
+  for (let [i, p] of paras.entries()) {
+    map[i] = out.length;
+    p = cleanText(p).replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').trim(); if (!p || p === '§') continue;
+    if (nWords(p) <= 220) { out.push(p); continue; }
     const sents = p.match(/[^.!?…]+[.!?…»”"]*\s*/g) || [p]; let buf = '';
-    for (const s of sents) { if ((buf + s).split(' ').length > 180 && buf) { out.push(buf.trim()); buf = ''; } buf += s; }
+    for (const s of sents) { if (nWords(buf + s) > 180 && buf) { out.push(buf.trim()); buf = ''; } buf += s; }
     if (buf.trim()) out.push(buf.trim());
   }
   return out;
 }
-function paginate(paras, target = 260) {
+function paginate(paras, target = 260) { // a new chapter heading starts a new page
   const pages = []; let cur = [], n = 0;
-  paras.forEach((p, i) => { const c = p.split(' ').length; if (n + c > target && cur.length) { pages.push(cur); cur = []; n = 0; } cur.push(i); n += c; });
+  paras.forEach((p, i) => {
+    const c = nWords(p);
+    if (cur.length && (n + c > target || (p.startsWith('§ ') && n >= 40 && !paras[i - 1].startsWith('§ ')))) { pages.push(cur); cur = []; n = 0; }
+    cur.push(i); n += c;
+  });
   if (cur.length) pages.push(cur);
   return pages.map(a => [a[0], a[a.length - 1] + 1]);
 }
-async function addText(title, paras, source) {
-  paras = splitLong(paras);
+const pageOfPara = (t, pi) => { const i = t.pages.findIndex(([a, b]) => pi >= a && pi < b); return i < 0 ? 0 : i; };
+function fingerprint(title, paras) { // same book imported on two devices gets the same id, so progress can sync
+  let h = 2166136261; const s = title + '|' + paras.length + '|' + paras.slice(0, 40).join(' ').slice(0, 4000);
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return 'b' + (h >>> 0).toString(36) + paras.length.toString(36);
+}
+function chaptersFrom(paras) { return paras.map((p, i) => p.startsWith('§ ') ? {title: p.slice(2).replace(/\n/g, ' ').slice(0, 120), p: i} : null).filter(Boolean); }
+function upgradeText(t) { // books saved by older versions: clean text, chapter pages, chapter list
+  if (t.pv === 2) return false;
+  const oldStart = t.pages && t.pages[t.page || 0] ? t.pages[t.page || 0][0] : 0;
+  t.paras = t.paras.map(p => cleanText(p) || ' ');
+  if (t.para == null) t.para = oldStart;
+  t.pages = paginate(t.paras, t.k === 'sample' ? 400 : 260);
+  if (!t.chapters) t.chapters = chaptersFrom(t.paras);
+  t.marks = t.marks || []; t.fp = t.fp || fingerprint(t.title, t.paras); t.pv = 2;
+  t.page = pageOfPara(t, t.para || 0);
+  return true;
+}
+async function addText(title, paras, source, chapters) {
+  title = cleanText(title || 'Untitled').replace(/\s+/g, ' ').trim() || 'Untitled';
+  const map = []; paras = splitLong(paras, map);
+  if (chapters) chapters = chapters.map(c => ({title: cleanText(c.title).trim(), p: map[c.p] != null ? map[c.p] : paras.length}));
   if (!paras.join('').match(WORD_RE)) throw new Error('No readable text was found. If this is a scanned PDF (photos of pages), it has no text layer to read yet.');
   const id = 't' + Date.now().toString(36);
-  const t = {k: id, title: (title || 'Untitled').slice(0, 140), source: source || '', added: Date.now(), paras, pages: paginate(paras), page: 0};
+  const chs = (chapters && chapters.length ? chapters : chaptersFrom(paras)).filter(c => c.p < paras.length);
+  const t = {k: id, title: title.slice(0, 140), source: source || '', added: Date.now(), paras, pages: paginate(paras), page: 0, para: 0, chapters: chs, marks: [], pv: 2};
+  t.fp = fingerprint(t.title, paras);
+  const pr = S.progress.get(t.fp); if (pr) applyProgress(t, pr); // already reading this book on another device
   await Store.put('texts', t);
   await refreshLibrary();
   openText(id);
 }
 
 /* ---------------- importers ---------------- */
+const JUNK_TITLE = /microsoft word|\.(docx?|odt|rtf|pages|indd|pdf|txt)\b|^untitled|^sin título|^document\d*$|^\s*$/i;
 async function importPDF(file) {
   if (!window.pdfjsLib) throw new Error('PDF reader did not load.');
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
   const pdf = await pdfjsLib.getDocument({data: await file.arrayBuffer()}).promise;
-  const paras = []; let para = '';
   const endSent = /[.!?…:»”"]$/;
+  // 1. read every page into lines
+  const pagesLines = [];
   for (let p = 1; p <= pdf.numPages; p++) {
     progress('Reading page ' + p + ' of ' + pdf.numPages);
     const page = await pdf.getPage(p); const tc = await page.getTextContent();
@@ -176,82 +235,204 @@ async function importPDF(file) {
       cur.t += it.str; if (it.hasEOL) cur.t += ' ';
     }
     if (cur) lines.push(cur);
-    const clean = lines.map(l => ({...l, t: l.t.replace(/\s+/g, ' ').trim()})).filter(l => l.t && !/^\d{1,4}$/.test(l.t));
+    pagesLines.push(lines.map(l => ({...l, t: cleanText(l.t).replace(/\s+/g, ' ').trim()})).filter(l => l.t && !/^[-–—\s]*\d{1,4}[-–—\s]*$/.test(l.t)));
+  }
+  // 2. running headers and footers: the same line at the top or bottom of many pages
+  const norm = t => t.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
+  const edge = new Map();
+  for (const ls of pagesLines) for (const k of new Set([ls[0], ls[1], ls[ls.length - 1], ls[ls.length - 2]].filter(Boolean).map(l => norm(l.t)))) edge.set(k, (edge.get(k) || 0) + 1);
+  const minRep = Math.max(3, Math.round(pdf.numPages * 0.3));
+  const isRunning = (l, i, n) => (i < 2 || i >= n - 2) && l.t.length < 90 && (edge.get(norm(l.t)) || 0) >= minRep;
+  // 3. join lines into paragraphs
+  const paras = []; let para = ''; const headAt = new Map();
+  pagesLines.forEach((all, pi) => {
+    const clean = all.filter((l, i) => !isRunning(l, i, all.length));
     const gaps = []; for (let i = 1; i < clean.length; i++) gaps.push(Math.abs(clean[i - 1].y - clean[i].y));
     const med = gaps.length ? gaps.slice().sort((a, b) => a - b)[gaps.length >> 1] : 12;
     const lens = clean.map(l => l.t.length).sort((a, b) => a - b); const medLen = lens.length ? lens[lens.length >> 1] : 60;
     const minX = Math.min(...clean.map(l => l.x));
+    const hs = clean.map(l => l.h).sort((a, b) => a - b); const medH = hs.length ? hs[hs.length >> 1] : 10;
     clean.forEach((l, i) => {
       const gap = i ? Math.abs(clean[i - 1].y - l.y) : 0;
       const prev = i ? clean[i - 1] : null;
-      const brk = i && (gap > med * 1.45 || (prev.t.length < medLen * 0.7 && endSent.test(prev.t)) || (l.x - minX > 12 && endSent.test(prev.t)));
+      const heading = l.t.length < 80 && !endSent.test(l.t) && /\p{L}/u.test(l.t) && (l.h > medH * 1.25 || /^(cap[ií]tulo|parte|libro|pr[oó]logo|ep[ií]logo|introducci[oó]n)\b/i.test(l.t));
+      if (heading) { if (para) paras.push(para); para = ''; paras.push('§ ' + l.t); if (!headAt.has(pi)) headAt.set(pi, paras.length - 1); return; }
+      const brk = i && (gap > med * 1.45 || (prev.t.length < medLen * 0.7 && endSent.test(prev.t)) || (l.x - minX > Math.max(6, l.h * 0.7) && endSent.test(prev.t)) || (/^[—–]/.test(l.t) && endSent.test(prev.t)));
       if (brk && para) { paras.push(para); para = ''; }
-      if (para.endsWith('-') && /^[a-záéíóúñü]/.test(l.t)) para = para.slice(0, -1) + l.t;
+      if (/[-‐]$/.test(para) && /^[a-záéíóúñü]/.test(l.t)) para = para.slice(0, -1) + l.t;
       else para = para ? para + ' ' + l.t : l.t;
     });
-    if (para && endSent.test(para) ) { paras.push(para); para = ''; }
-  }
+    if (para && endSent.test(para)) { paras.push(para); para = ''; }
+  });
   if (para) paras.push(para);
-  let title = file.name.replace(/\.pdf$/i, '');
-  try { const md = await pdf.getMetadata(); if (md.info && md.info.Title && md.info.Title.trim().length > 2) title = md.info.Title.trim(); } catch (e) {}
-  return addText(title, paras, 'PDF');
+  let title = file.name.replace(/\.pdf$/i, '').replace(/_+/g, ' ');
+  try { const md = await pdf.getMetadata(); const mt = md.info && md.info.Title && md.info.Title.trim(); if (mt && mt.length > 2 && !JUNK_TITLE.test(mt)) title = mt; } catch (e) {}
+  // 4. chapters: use the PDF's own bookmarks (outline) when it has them, otherwise its headings
+  let chapters = null;
+  try {
+    const out = await pdf.getOutline();
+    if (out && out.length) {
+      chapters = [];
+      for (const o of out.slice(0, 300)) {
+        let dest = o.dest; if (typeof dest === 'string') dest = await pdf.getDestination(dest);
+        if (!dest || !dest[0]) continue;
+        const pg = await pdf.getPageIndex(dest[0]);
+        const want = norm(cleanText(o.title || '')).slice(0, 30);
+        let pi = want ? paras.findIndex(p => p.startsWith('§ ') && norm(p.slice(2)).startsWith(want)) : -1;
+        if (pi < 0 && headAt.has(pg)) pi = headAt.get(pg);
+        if (pi >= 0) chapters.push({title: cleanText(o.title || '').trim().slice(0, 120) || 'Chapter', p: pi});
+      }
+      chapters = chapters.length ? dedupeChapters(chapters, paras.length) : null;
+    }
+  } catch (e) { chapters = null; }
+  return addText(title, paras, 'PDF', chapters);
 }
+// turn a block of HTML into paragraphs: keeps text that sits next to paragraphs, and keeps line breaks
+const BLOCK_TAGS = new Set(['p','div','section','article','main','blockquote','li','ul','ol','dd','dt','dl','pre','td','th','tr','table','tbody','thead','h1','h2','h3','h4','h5','h6','header','footer','aside','figure','figcaption','body','center','hr','address','details','summary']);
+const SKIP_TAGS = new Set(['script','style','noscript','nav','svg','math','iframe','object','button','select','input','textarea','form','template','head','rt','rp']);
+function domParas(root, out = []) {
+  let buf = '';
+  const flush = () => {
+    for (const part of buf.split(/\n[^\S\n]*\n/)) { const t = part.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').trim(); if (t && /\p{L}/u.test(t)) out.push(t); }
+    buf = '';
+  };
+  const walk = n => {
+    for (const c of n.childNodes) {
+      if (c.nodeType === 3) { buf += c.nodeValue.replace(/\s+/g, ' '); continue; }
+      if (c.nodeType !== 1) continue;
+      const tag = (c.localName || '').toLowerCase();
+      if (tag === 'br') { buf += '\n'; continue; }
+      if (SKIP_TAGS.has(tag)) continue;
+      if (tag === 'sup' && /^\s*[\[(]?[\d*†]+[\])]?\s*$/.test(c.textContent)) continue; // footnote numbers
+      if (/^h[1-6]$/.test(tag)) { flush(); const t = c.textContent.replace(/\s+/g, ' ').trim(); if (t && /\p{L}/u.test(t)) out.push('§ ' + t); continue; }
+      if (BLOCK_TAGS.has(tag)) { flush(); walk(c); flush(); } else walk(c);
+    }
+  };
+  walk(root); flush(); return out;
+}
+function dedupeChapters(chs, n) { const out = []; const seen = new Set(); for (const c of chs.sort((a, b) => a.p - b.p)) { const k = c.p + '|' + c.title; if (!seen.has(k) && c.p < n && c.title) { seen.add(k); out.push(c); } } return out; }
 async function importEPUB(file) {
   if (!window.JSZip) throw new Error('EPUB reader did not load.');
   const zip = await JSZip.loadAsync(file);
   const read = p => { const f = zip.file(p) || zip.file(decodeURIComponent(p)); return f ? f.async('text') : Promise.resolve(null); };
   const xml = s => new DOMParser().parseFromString(s, 'application/xml');
-  const cont = xml(await read('META-INF/container.xml'));
-  const opfPath = cont.querySelector('rootfile').getAttribute('full-path');
+  const contTxt = await read('META-INF/container.xml'); if (!contTxt) throw new Error('This EPUB file looks damaged (it has no container.xml).');
+  const opfPath = xml(contTxt).querySelector('rootfile').getAttribute('full-path');
   const base = opfPath.includes('/') ? opfPath.slice(0, opfPath.lastIndexOf('/') + 1) : '';
   const opf = xml(await read(opfPath));
-  const man = {}; opf.querySelectorAll('manifest > item').forEach(i => man[i.getAttribute('id')] = i.getAttribute('href'));
+  const man = {}, props = {}, types = {};
+  opf.querySelectorAll('manifest > item').forEach(i => { const id = i.getAttribute('id'); man[id] = i.getAttribute('href'); props[id] = i.getAttribute('properties') || ''; types[id] = i.getAttribute('media-type') || ''; });
   const titleEl = opf.getElementsByTagNameNS('*', 'title')[0];
   const title = (titleEl && titleEl.textContent.trim()) || file.name.replace(/\.epub$/i, '');
-  const spine = [...opf.querySelectorAll('spine > itemref')].map(i => man[i.getAttribute('idref')]).filter(Boolean);
-  const paras = []; const BLOCK = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,dd,dt,pre,td,div';
-  for (let i = 0; i < spine.length; i++) {
-    progress('Reading chapter ' + (i + 1) + ' of ' + spine.length);
-    const href = resolvePath(base, spine[i].split('#')[0]);
+  const spineIds = [...opf.querySelectorAll('spine > itemref')].map(i => i.getAttribute('idref')).filter(id => man[id]);
+  // table of contents (EPUB 3 nav, or EPUB 2 NCX)
+  const toc = [];
+  try {
+    const navId = Object.keys(props).find(id => /\bnav\b/.test(props[id]));
+    const sp = opf.querySelector('spine'); const ncxId = (sp && sp.getAttribute('toc')) || Object.keys(types).find(id => /ncx/.test(types[id]));
+    if (navId) {
+      const navPath = resolvePath(base, man[navId]); const navBase = navPath.slice(0, navPath.lastIndexOf('/') + 1);
+      const nd = new DOMParser().parseFromString(await read(navPath), 'text/html');
+      const navs = [...nd.getElementsByTagName('nav')]; const tocNav = navs.find(n => /toc/.test(n.getAttribute('epub:type') || '')) || navs[0];
+      if (tocNav) for (const a of tocNav.getElementsByTagName('a')) { const h = a.getAttribute('href'); if (h) toc.push({title: a.textContent.replace(/\s+/g, ' ').trim(), file: resolvePath(navBase, h.split('#')[0]), anchor: h.split('#')[1] || ''}); }
+    }
+    if (!toc.length && ncxId && man[ncxId]) {
+      const ncxPath = resolvePath(base, man[ncxId]); const ncxBase = ncxPath.slice(0, ncxPath.lastIndexOf('/') + 1);
+      const nd = xml(await read(ncxPath));
+      for (const np of nd.getElementsByTagName('navPoint')) {
+        const lab = np.getElementsByTagName('text')[0]; const c = np.getElementsByTagName('content')[0]; const h = c && c.getAttribute('src');
+        if (h) toc.push({title: lab ? lab.textContent.replace(/\s+/g, ' ').trim() : '', file: resolvePath(ncxBase, h.split('#')[0]), anchor: h.split('#')[1] || ''});
+      }
+    }
+  } catch (e) { console.warn('EPUB contents not read', e); }
+  const paras = []; const chapters = [];
+  for (let i = 0; i < spineIds.length; i++) {
+    progress('Reading chapter ' + (i + 1) + ' of ' + spineIds.length);
+    if (/\bnav\b/.test(props[spineIds[i]])) continue;
+    const href = resolvePath(base, man[spineIds[i]].split('#')[0]);
     const html = await read(href); if (!html) continue;
     let doc = new DOMParser().parseFromString(html, 'application/xhtml+xml');
     if (doc.querySelector('parsererror')) doc = new DOMParser().parseFromString(html, 'text/html');
-    const body = doc.body || doc.documentElement;
-    body.querySelectorAll('script,style,nav').forEach(n => n.remove());
-    const blocks = [...body.querySelectorAll(BLOCK)].filter(el => !el.querySelector(BLOCK));
-    if (!blocks.length) { const t = body.textContent.trim(); if (t) paras.push(t); continue; }
-    for (const b of blocks) { const t = b.textContent.replace(/\s+/g, ' ').trim(); if (t) paras.push(/^h\d$/i.test(b.localName) ? '§ ' + t : t); }
+    const body = doc.body || doc.getElementsByTagName('body')[0] || doc.documentElement;
+    const start = paras.length;
+    const entries = toc.filter(e => e.file === href && e.title);
+    entries.forEach((e, j) => { // plant a marker where each contents entry starts
+      const el = e.anchor && (doc.getElementById(e.anchor) || doc.querySelector('[name="' + e.anchor.replace(/["\\]/g, '') + '"]'));
+      if (el && el.parentNode && body.contains(el)) el.parentNode.insertBefore(doc.createTextNode('\uE000' + j + '\uE001'), el);
+    });
+    for (let q of domParas(body)) {
+      for (const x of q.match(/\uE000\d+\uE001/g) || []) { const e = entries[+x.slice(1, -1)]; if (e && e.p == null) e.p = paras.length; }
+      q = q.replace(/\uE000\d+\uE001/g, '').trim(); if (q && q !== '§') paras.push(q);
+    }
+    if (paras.length > start) for (const e of entries) chapters.push({title: e.title, p: Math.min(e.p != null ? e.p : start, paras.length - 1)});
+    entries.forEach(e => delete e.p);
   }
-  return addText(title, paras, 'EPUB');
+  return addText(title, paras, 'EPUB', chapters.length ? dedupeChapters(chapters, paras.length) : null);
 }
 function resolvePath(base, rel) {
   const parts = (base + rel).split('/'); const out = [];
   for (const p of parts) { if (p === '..') out.pop(); else if (p !== '.') out.push(p); }
   return out.join('/');
 }
+// pick the part of a web page that holds the article, drop menus, footers, cookie notices and reference links
+const JUNK_SEL = 'nav,header,footer,aside,form,figure,figcaption,table,iframe,noscript,script,style,svg,button,[role=navigation],[role=banner],[role=contentinfo],[role=complementary],[role=dialog],[aria-hidden=true],[hidden],sup.reference,.reference,.mw-editsection,.navbox,.reflist,.references,ol.references,.toc,#toc,.thumb,.infobox,.metadata,.mw-jump-link,.catlinks,.printfooter';
+const JUNK_RX = /(^|[\s_-])(cookie|consent|gdpr|share|sharing|social|comment|comments|related|recommend|newsletter|subscribe|promo|advert|ads?|banner|sidebar|breadcrumb|menu|navbar|nav|footer|header|masthead|popup|modal|signup|login|paywall|tags?)([\s_-]|$)/i;
+function articleParas(html, url) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  let title = ((doc.querySelector('meta[property="og:title"]') || {}).content || (doc.querySelector('h1') || {}).textContent || (doc.querySelector('title') || {}).textContent || '').replace(/\s+/g, ' ').trim();
+  const shortTitle = title.replace(/\s+[-|–—]\s+[^-|–—]{2,45}$/, ''); // "… - Wikipedia, la enciclopedia libre"
+  if (shortTitle.length >= 8) title = shortTitle;
+  doc.querySelectorAll(JUNK_SEL).forEach(n => n.replaceWith(' ')); // a space, so 'papas[3]o' does not become 'papaso'
+  doc.querySelectorAll('[class],[id]').forEach(n => { if (n === doc.body || n.closest('article,main') === n) return; const c = (n.getAttribute('class') || '') + ' ' + (n.id || ''); if (JUNK_RX.test(c) && n.textContent.length < 3000) n.remove(); });
+  // score blocks by how much sentence-like text they hold
+  const score = new Map();
+  for (const el of doc.body ? doc.body.querySelectorAll('p,div,section,article,main,td,blockquote,li') : []) {
+    let own = ''; for (const c of el.childNodes) if (c.nodeType === 3 || (c.nodeType === 1 && /^(a|b|i|em|strong|span|br|q|cite|small|mark|u|abbr)$/i.test(c.localName))) own += c.textContent;
+    own = own.replace(/\s+/g, ' ').trim(); if (own.length < 25) continue;
+    const linkTxt = [...el.querySelectorAll(':scope > a')].reduce((n, a) => n + a.textContent.length, 0);
+    if (linkTxt > own.length * 0.5) continue;
+    const pts = own.length + 40 * (own.match(/[.,;:!?¿¡]/g) || []).length;
+    for (let up = el.parentElement, w = 1; up && w > 0.2; up = up.parentElement, w *= 0.7) if (/^(div|section|article|main|td|body|blockquote)$/i.test(up.localName)) score.set(up, (score.get(up) || 0) + pts * w);
+  }
+  let best = null, bs = 0; for (const [el, v] of score) if (v > bs) { bs = v; best = el; }
+  if (!best) return {title, paras: []};
+  const paras = domParas(best).filter(p => {
+    const t = p.replace(/^§ /, '');
+    if (/https?:\/\/|www\.|©|cookies?\b/i.test(t) && nWords(t) < 30) return false;
+    if (/^[\s|=\-–—·•*]+$/.test(t)) return false;
+    return true;
+  });
+  // drop sign-off lines at the end (newsletter, follow us, download the app)
+  while (paras.length && /suscr[ií]b|newsletter|s[ií]gue(nos)?\b|seguirnos|desc[aá]rga|\bapp\b|^(datos|multimedia|libros y manuales|control de autoridades):/i.test(paras[paras.length - 1]) && nWords(paras[paras.length - 1]) < 40) paras.pop();
+  return {title, paras};
+}
+function markdownParas(md) {
+  const body = md.split(/^Markdown Content:\s*$/m)[1] || md;
+  return body.replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[\[[^\]]*\]\]\([^)]*\)/g, '').replace(/\[\d+\]/g, '')     // reference links like [[3]](…)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/https?:\/\/\S+/g, '').replace(/(\*\*|__|\*|`)/g, '')
+    .split(/\n\s*\n/).map(p => p.replace(/^#+\s*/, '§ ').replace(/\n/g, ' ').trim())
+    .filter(p => p && !/^\|/.test(p) && !/^[=\-|\s]+$/.test(p) && (p.startsWith('§') || /^[—–«"¿¡-]/.test(p) || nWords(p) >= 6) && !/ {4,}/.test(p));
+}
 async function importWeb(url) {
   if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-  let text = null, title = url.replace(/^https?:\/\//, '').slice(0, 60);
-  try { // reader service turns the page into clean text (needs internet)
-    const r = await fetch('https://r.jina.ai/' + url, {headers: {'Accept': 'text/plain'}});
-    if (r.ok) text = await r.text();
+  let title = url.replace(/^https?:\/\//, '').slice(0, 60);
+  // 1. the page's HTML through a reader service (needs internet), and pull out the article ourselves
+  try {
+    const r = await fetch('https://r.jina.ai/' + url, {headers: {'X-Return-Format': 'html'}});
+    if (r.ok) { const a = articleParas(await r.text(), url); if (a.paras.filter(p => !p.startsWith('§') && nWords(p) >= 8).join(" ").length > 250) return addText(a.title || title, a.paras, url); }
   } catch (e) {}
-  if (text) {
-    const tm = /^Title:\s*(.+)$/m.exec(text); if (tm) title = tm[1].trim();
-    const body = text.split(/^Markdown Content:\s*$/m)[1] || text;
-    const paras = body.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]+/g, '')
-      .split(/\n\s*\n/).map(p => p.replace(/^#+\s*/, '§ ').replace(/\n/g, ' ').trim())
-      .filter(p => p && (p.startsWith('§') || p.split(' ').length >= 6) && !/^[=\-|\s]+$/.test(p));
-    return addText(title, paras, url);
-  }
+  // 2. the reader service's own text version
+  try {
+    const r = await fetch('https://r.jina.ai/' + url, {headers: {'Accept': 'text/plain'}});
+    if (r.ok) { const text = await r.text(); const tm = /^Title:\s*(.+)$/m.exec(text); if (tm) title = tm[1].trim(); const paras = markdownParas(text); if (paras.length) return addText(title, paras, url); }
+  } catch (e) {}
+  // 3. the page directly (works only for sites that allow it)
   let html = null;
   try { const r = await fetch(url); if (r.ok) html = await r.text(); } catch (e) {}
   if (!html) throw new Error('That page could not be fetched. You need internet to import a web page, and some sites block it. You can copy the article text and use Paste text instead.');
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  title = (doc.querySelector('title') || {}).textContent || title;
-  const root = doc.querySelector('article') || doc.querySelector('main') || doc.body;
-  const paras = [...root.querySelectorAll('p,h1,h2,h3')].map(e => (/^h/i.test(e.tagName) ? '§ ' : '') + e.textContent.trim()).filter(p => p.split(' ').length >= 4 || p.startsWith('§'));
-  return addText(title.trim(), paras, url);
+  const a = articleParas(html, url);
+  return addText(a.title || title, a.paras, url);
 }
 function importPlain(title, text, src) {
   const paras = text.replace(/\r/g, '').split(/\n\s*\n|\n(?=\s{2,}|\t)/).map(p => p.replace(/\n/g, ' '));
@@ -276,26 +457,48 @@ function counts() {
   for (const r of S.words.values()) { if (r.s === KNOWN) known++; else if (r.s >= 1 && r.s <= 4) learning++; }
   return {known, learning, phrases: [...S.phrases.values()].filter(p => p.s > 0).length};
 }
+const pctRead = t => t.pages.length ? (t.done ? 100 : Math.round(100 * (t.page || 0) / t.pages.length)) : 0;
+function chapterAt(t, pi) { let c = null; for (const ch of t.chapters || []) { if (ch.p <= pi) c = ch; else break; } return c; }
+function libProgress(t) { // the newest position, from this device or (through sync) another one
+  const pr = t.fp && S.progress.get(t.fp);
+  if (pr && (pr.d || 0) > (t.pd || 0)) { const x = {...t}; applyProgress(x, pr); return x; }
+  return t;
+}
 function renderLibrary() {
   $('#barTitle').textContent = 'Lector';
   const c = counts();
   $('#stats').innerHTML = `<div class="stat known"><b>${c.known.toLocaleString()}</b><span>Known words</span></div><div class="stat"><b>${c.learning.toLocaleString()}</b><span>Not known yet</span></div><div class="stat"><b>${c.phrases.toLocaleString()}</b><span>Phrases</span></div>`;
-  const ul = $('#libList');
-  if (!S.texts.length) { ul.innerHTML = '<li class="note">Nothing here yet. Import a PDF, EPUB or web page above.</li>'; return; }
-  ul.innerHTML = S.texts.map(t => {
-    const pct = t.pages.length ? Math.round(100 * (t.page + (t.done ? 1 : 0)) / t.pages.length) : 0;
+  const ul = $('#libList'); const cont = $('#continue');
+  if (!S.texts.length) { ul.innerHTML = '<li class="note">Nothing here yet. Import a PDF, EPUB or web page above.</li>'; cont.hidden = true; return; }
+  const last = S.texts.find(t => t.opened && !t.done);
+  if (last) {
+    const x = libProgress(last); const ch = x.pages.length ? chapterAt(x, x.pages[Math.min(x.page || 0, x.pages.length - 1)][0]) : null;
+    cont.hidden = false;
+    cont.innerHTML = `<button class="contCard" data-open="${esc(last.k)}"><span class="lbl">Continue reading</span><b>${esc(last.title)}</b><span>${ch ? esc(ch.title) + ' · ' : ''}page ${(x.page || 0) + 1} of ${x.pages.length} · ${pctRead(x)}%</span><div class="meter"><i style="width:${pctRead(x)}%"></i></div></button>`;
+  } else cont.hidden = true;
+  ul.innerHTML = S.texts.map(t0 => {
+    const t = libProgress(t0); const pct = pctRead(t);
     const kp = t.knownPct != null ? ` · ${t.knownPct}% of words known` : '';
-    return `<li><div class="t" data-open="${esc(t.k)}"><b>${esc(t.title)}</b><span>${esc(t.source && t.source.startsWith('http') ? 'Web' : t.source || 'Text')} · page ${t.page + 1} of ${t.pages.length}${kp}</span><div class="meter"><i style="width:${pct}%"></i></div></div><button class="del" data-del="${esc(t.k)}" aria-label="Delete">Delete</button></li>`;
+    const where = t.done ? 'finished' : `page ${(t.page || 0) + 1} of ${t.pages.length} · ${pct}%`;
+    const bm = (t.marks || []).length ? ` · ${t.marks.length} bookmark${t.marks.length > 1 ? 's' : ''}` : '';
+    return `<li><div class="t" data-open="${esc(t.k)}"><b>${esc(t.title)}</b><span>${esc(t.source && t.source.startsWith('http') ? 'Web' : t.source || 'Text')} · ${where}${bm}${kp}</span><div class="meter"><i style="width:${pct}%"></i></div></div><button class="del" data-del="${esc(t.k)}" aria-label="Delete">Delete</button></li>`;
   }).join('');
 }
 async function openText(id) {
   const t = await Store.get('texts', id); if (!t) return;
+  let dirty = upgradeText(t);
+  const pr = S.progress.get(t.fp); if (pr && (pr.d || 0) > (t.pd || 0)) { applyProgress(t, pr); dirty = true; }
   S.cur = t; S.pageIdx = Math.min(t.page || 0, t.pages.length - 1);
-  t.opened = Date.now(); Store.put('texts', t);
+  t.opened = Date.now(); Store.put('texts', t); if (dirty) saveProgress(t, true);
   show('readerView');
   $('#barTitle').textContent = t.title;
-  $('#barRight').innerHTML = '<button id="quickBtn" aria-pressed="false">Quick ✓</button><button id="fsDown" aria-label="Smaller text">A−</button><button id="fsUp" aria-label="Larger text">A+</button>';
+  $('#barRight').innerHTML = '<button id="tocBtn" aria-label="Contents, bookmarks and search">☰</button><button id="markBtn" aria-label="Bookmark this page" aria-pressed="false">🔖</button><button id="quickBtn" aria-pressed="false">Quick ✓</button>';
   renderPage(); showQuick();
+  scrollToPara(t.para);
+}
+function scrollToPara(pi) {
+  const el = pi != null && $('#page').querySelector(`[data-p="${pi}"]`);
+  if (el && pi !== S.cur.pages[S.pageIdx][0]) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 70); else window.scrollTo(0, 0);
 }
 function renderPage() {
   const t = S.cur; if (!t) return;
@@ -304,26 +507,29 @@ function renderPage() {
   for (let pi = a; pi < b; pi++) {
     let p = t.paras[pi]; const head = p.startsWith('§ '); if (head) p = p.slice(2);
     let last = 0, inner = '';
+    const gap = s => esc(s).replace(/\n/g, '<br>');
     for (const m of p.matchAll(WORD_RE)) {
-      inner += esc(p.slice(last, m.index));
+      inner += gap(p.slice(last, m.index));
       const i = toks.length; const k = keyFor(m[0]);
       // a capitalised word in the middle of a sentence is almost always a name: leave it uncoloured
-      const before = p.slice(0, m.index).replace(/[\s«"“‘(—–-]+$/, '');
-      const name = /^\p{Lu}/u.test(m[0]) && before !== '' && !/[.!?¡¿…:;]$/.test(before);
+      const raw = p.slice(0, m.index); const before = raw.replace(/[\s«"“‘(—–-]+$/, '');
+      const name = /^\p{Lu}/u.test(m[0]) && before !== '' && !/[.!?¡¿…:;]$/.test(before) && !/\n[^\S\n]*[«"“‘(—–-]*[^\S\n]*$/.test(raw);
       toks.push({w: m[0], k, p: pi, o: m.index, name});
       inner += `<span class="w${cls(k, name)}" data-i="${i}">${esc(m[0])}</span>`;
       last = m.index + m[0].length;
     }
-    inner += esc(p.slice(last));
-    html += head ? `<h3>${inner}</h3>` : `<p>${inner}</p>`;
+    inner += gap(p.slice(last));
+    html += head ? `<h3 data-p="${pi}">${inner}</h3>` : `<p data-p="${pi}">${inner}</p>`;
   }
   S.tokens = toks;
   const pg = $('#page'); pg.style.setProperty('--fs', S.settings.fs + 'px'); pg.innerHTML = html;
   markPhrases();
-  $('#pageNum').textContent = `Page ${S.pageIdx + 1} of ${t.pages.length}`;
+  const ch = chapterAt(t, a);
+  $('#pageNum').textContent = `Page ${S.pageIdx + 1} of ${t.pages.length} · ${Math.round(100 * S.pageIdx / t.pages.length)}%`;
+  $('#chapNow').textContent = ch ? ch.title : '';
   $('#prevBtn').disabled = S.pageIdx === 0;
   $('#nextBtn').disabled = S.pageIdx >= t.pages.length - 1;
-  updateDoneBtn();
+  updateDoneBtn(); showMark();
 }
 function markPhrases() {
   if (!S.phrases.size) return;
@@ -338,18 +544,80 @@ function markPhrases() {
 }
 function cls(k, name) { const s = statusOf(k); if (S.session.has(k)) return ' sy'; if (isKnown(s)) return ''; if (s === 0) return name ? '' : ' s0'; return ' sl'; }
 function newOnPage() { const ks = new Set(); for (const t of S.tokens) if (!t.name && statusOf(t.k) === 0) ks.add(t.k); return ks; }
+const dictWaiting = () => !Dict.ready && !Dict.failed;
+function dictBusy() { if (!dictWaiting()) return false; toast('The dictionary is still loading. Try again in a moment.'); return true; }
 function updateDoneBtn() {
+  const btn = $('#doneBtn');
+  if (dictWaiting()) { btn.textContent = 'Loading the dictionary…'; btn.disabled = true; return; }
+  btn.disabled = false;
   const n = newOnPage().size; const last = S.pageIdx >= S.cur.pages.length - 1;
-  $('#doneBtn').textContent = n ? `Finish page: mark ${n} blue word${n > 1 ? 's' : ''} as known${last ? '' : ' and go on'}` : (last ? 'Finish book' : 'Next page ›');
+  btn.textContent = n ? `Finish page: mark ${n} blue word${n > 1 ? 's' : ''} as known${last ? '' : ' and go on'}` : (last ? 'Finish book' : 'Next page ›');
 }
 function refreshColours() {
   const spans = $('#page').querySelectorAll('.w');
   S.tokens.forEach((t, i) => { const el = spans[i]; el.classList.remove('s0','sl','sy','ph'); const c = cls(t.k, t.name).trim(); if (c) el.classList.add(c); });
   markPhrases(); if (S.sel) markSel(); updateDoneBtn();
 }
-async function gotoPage(i) {
+/* ---------------- reading position, bookmarks (saved per book, synced by the book's fingerprint) ---------------- */
+function applyProgress(t, pr) {
+  t.para = Math.min(pr.p || 0, t.paras.length - 1); t.page = pageOfPara(t, t.para); t.marks = (pr.m || []).filter(x => x.p < t.paras.length); t.done = !!pr.f; t.pd = pr.d;
+}
+let progT = null;
+async function saveProgress(t, now) {
+  t.pd = Date.now();
+  S.progress.set(t.fp, {k: t.fp, p: t.para || 0, d: t.pd, m: t.marks || [], f: t.done ? 1 : 0, ti: t.title.slice(0, 60)});
+  const write = async () => { await Store.put('meta', {k: 'progress', v: [...S.progress.values()]}); Sync.soon(); };
+  clearTimeout(progT); if (now) await write(); else progT = setTimeout(write, 1500);
+}
+async function gotoPage(i, para) {
   const t = S.cur; S.pageIdx = Math.max(0, Math.min(t.pages.length - 1, i)); t.page = S.pageIdx;
-  await Store.put('texts', t); closeSheet(); renderPage(); window.scrollTo(0, 0);
+  t.para = para != null ? para : t.pages[S.pageIdx][0];
+  closeSheet(); renderPage(); scrollToPara(t.para);
+  await Store.put('texts', t); saveProgress(t, true);
+}
+const gotoPara = pi => gotoPage(pageOfPara(S.cur, pi), pi);
+function onScrollSave() { // remember which paragraph is at the top of the screen
+  if (!S.cur || $('#readerView').hidden) return;
+  const ps = $('#page').querySelectorAll('[data-p]'); let top = null;
+  for (const el of ps) { if (el.getBoundingClientRect().bottom > 64) { top = +el.dataset.p; break; } }
+  if (top != null && top !== S.cur.para) { S.cur.para = top; saveProgress(S.cur); }
+}
+function markHere() { const t = S.cur; const [a, b] = t.pages[S.pageIdx]; return (t.marks || []).find(m => m.p >= a && m.p < b); }
+function showMark() { const b = $('#markBtn'); if (b) { const on = !!markHere(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); } }
+async function toggleMark() {
+  const t = S.cur; t.marks = t.marks || []; const m = markHere();
+  if (m) { t.marks = t.marks.filter(x => x !== m); toast('Bookmark removed'); }
+  else { t.marks.push({p: t.para != null && pageOfPara(t, t.para) === S.pageIdx ? t.para : t.pages[S.pageIdx][0], d: Date.now()}); t.marks.sort((a, b) => a.p - b.p); toast('Page bookmarked'); }
+  showMark(); await Store.put('texts', t); saveProgress(t, true);
+}
+const snippet = (t, pi, n = 70) => { const s = t.paras[pi].replace(/^§ /, '').replace(/\n/g, ' '); return s.length > n ? s.slice(0, n) + '…' : s; };
+const fold = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+function tocModal(tab) {
+  const t = S.cur; tab = tab || (t.chapters && t.chapters.length ? 'ch' : 'bm');
+  const here = t.pages[S.pageIdx][0]; const cur = chapterAt(t, here);
+  const tabs = `<div class="tabs" role="tablist"><button data-toc="ch" class="${tab === 'ch' ? 'on' : ''}">Chapters</button><button data-toc="bm" class="${tab === 'bm' ? 'on' : ''}">Bookmarks${(t.marks || []).length ? ' (' + t.marks.length + ')' : ''}</button><button data-toc="find" class="${tab === 'find' ? 'on' : ''}">Search</button></div>`;
+  let body = '';
+  if (tab === 'ch') body = (t.chapters || []).length ? `<ul class="toc">${t.chapters.map(c => `<li><button data-gopara="${c.p}" class="${c === cur ? 'here' : ''}"><span>${esc(c.title)}</span><small>p. ${pageOfPara(t, c.p) + 1}</small></button></li>`).join('')}</ul>` : '<p class="note">This text has no chapters. Use the page slider above, bookmarks or search.</p>';
+  if (tab === 'bm') body = (t.marks || []).length ? `<ul class="toc">${t.marks.map((m, i) => `<li><button data-gopara="${m.p}"><span>${esc(snippet(t, m.p))}</span><small>p. ${pageOfPara(t, m.p) + 1}</small></button><button class="x" data-unmark="${i}" aria-label="Remove bookmark">✕</button></li>`).join('')}</ul>` : '<p class="note">No bookmarks yet. Tap 🔖 at the top of a page to bookmark it.</p>';
+  if (tab === 'find') body = `<form id="findForm" class="form"><input id="findQ" type="search" placeholder="Find a word or phrase in this book" autocomplete="off" autocapitalize="off"></form><ul class="toc" id="findRes"></ul>`;
+  modal(`<div class="sh-head"><div class="sh-word">${esc(t.title)}</div><button data-close aria-label="Close">✕</button></div>
+   <div class="where"><span>Page ${S.pageIdx + 1} of ${t.pages.length} · ${Math.round(100 * S.pageIdx / t.pages.length)}% read</span></div>
+   <div class="jump"><input id="pgSlider" type="range" min="1" max="${t.pages.length}" value="${S.pageIdx + 1}" aria-label="Page"><input id="pgNum" type="number" inputmode="numeric" min="1" max="${t.pages.length}" value="${S.pageIdx + 1}" aria-label="Page number"><button id="pgGo" class="primary">Go</button></div>
+   ${tabs}${body}
+   <div class="row fsrow"><span class="note">Text size</span><button id="fsDown" aria-label="Smaller text">A−</button><button id="fsUp" aria-label="Larger text">A+</button></div>`);
+  $('#modal').dataset.tab = tab;
+  if (tab === 'find') setTimeout(() => $('#findQ') && $('#findQ').focus(), 50);
+}
+function findInBook(q) {
+  const t = S.cur; const f = fold(q.trim()); const out = $('#findRes'); if (!out) return;
+  if (f.length < 2) { out.innerHTML = ''; return; }
+  const hits = [];
+  for (let i = 0; i < t.paras.length && hits.length < 60; i++) {
+    const pf = fold(t.paras[i]); const at = pf.indexOf(f); if (at < 0) continue;
+    const raw = t.paras[i].replace(/^§ /, '').replace(/\n/g, ' '); const off = Math.max(0, at - 35);
+    hits.push(`<li><button data-gopara="${i}"><span>${off ? '…' : ''}${esc(raw.slice(off, at))}<mark>${esc(raw.slice(at, at + q.trim().length))}</mark>${esc(raw.slice(at + q.trim().length, at + q.trim().length + 45))}…</span><small>p. ${pageOfPara(t, i) + 1}</small></button></li>`);
+  }
+  out.innerHTML = hits.length ? hits.join('') + (hits.length >= 60 ? '<li class="note">Showing the first 60 matches.</li>' : '') : '<li class="note">Not found in this book.</li>';
 }
 async function undoMark(ks, prev) { // put words back exactly as they were before a bulk mark
   const now = Date.now(); const recs = ks.map((k, i) => { const r = prev[i] ? {...prev[i], d: now} : {k, s: 0, t: '', d: now}; S.words.set(k, r); return r; });
@@ -358,20 +626,26 @@ async function undoMark(ks, prev) { // put words back exactly as they were befor
   toast('Undone');
 }
 async function finishPage() {
+  if (dictBusy()) return;
   const ks = [...newOnPage()];
   const now = Date.now(); const prev = ks.map(k => S.words.get(k) ? {...S.words.get(k)} : null);
   const recs = ks.map(k => { const r = S.words.get(k) || {k, t: ''}; r.s = KNOWN; r.d = now; S.words.set(k, r); return r; });
   const fromPage = S.pageIdx;
   if (recs.length) { await Store.putMany('words', recs); Sync.soon(); }
-  const t = S.cur; const uniq = new Set(S.tokens.map(x => x.k));
+  const t = S.cur; const uniq = new Set(S.tokens.filter(x => !x.name).map(x => x.k));
   let kn = 0; uniq.forEach(k => { if (statusOf(k) === KNOWN || statusOf(k) === IGNORED) kn++; });
   t.knownPct = Math.round(100 * kn / Math.max(1, uniq.size));
   const last = S.pageIdx >= t.pages.length - 1;
   if (recs.length) toast(`${last ? 'Finished! ' : ''}${recs.length} word${recs.length > 1 ? 's' : ''} marked known`, 'Undo', async () => {
-    await undoMark(ks, prev); if (S.cur === t) gotoPage(fromPage);
+    await undoMark(ks, prev); if (last) { t.done = false; saveProgress(t, true); }
+    if (S.cur === t) {
+      if (fromPage !== S.pageIdx) await gotoPage(fromPage);
+      const uq = new Set(S.tokens.filter(x => !x.name).map(x => x.k)); let k2 = 0; uq.forEach(k => { if (isKnown(statusOf(k))) k2++; });
+      t.knownPct = Math.round(100 * k2 / Math.max(1, uq.size)); Store.put('texts', t);
+    }
   });
   if (S.pageIdx < t.pages.length - 1) gotoPage(S.pageIdx + 1);
-  else { t.done = true; await Store.put('texts', t); refreshColours(); if (!recs.length) toast('Finished. ¡Bien hecho!'); }
+  else { t.done = true; await Store.put('texts', t); saveProgress(t, true); refreshColours(); if (!recs.length) toast('Finished. ¡Bien hecho!'); }
 }
 
 /* ---------------- selection & the translation sheet ---------------- */
@@ -387,12 +661,14 @@ function sentenceAround(i) {
   return para;
 }
 async function quickTap(i) { // quick mode: one tap = known, tap again = not known
+  if (dictBusy()) return;
   const t = S.tokens[i]; const s = statusOf(t.k);
   if (S.session.has(t.k)) { const prev = S.session.get(t.k); S.session.delete(t.k); await setStatus(t.k, prev); } // second tap undoes
   else { S.session.set(t.k, s); await setStatus(t.k, KNOWN); }
   refreshColours();
 }
 async function onTap(i) {
+  if (dictBusy()) return;
   if (S.sel && S.sel.a === i && S.sel.b === i) { closeSheet(); return; }
   S.sel = {a: i, b: i}; markSel();
   if (!S.session.has(S.tokens[i].k)) S.session.set(S.tokens[i].k, statusOf(S.tokens[i].k));
@@ -442,12 +718,12 @@ function renderSheet() {
    <div class="sentence"><div class="es">${esc(sentenceAround(S.sel.a))}</div><div class="en" id="sentEn"></div><div class="row"><button id="sentTr">Translate sentence (online)</button><button id="sentSay">Listen</button></div></div>
   </div>`;
   sh.dataset.key = k; sh.dataset.phrase = isPhrase ? '1' : '';
-  sh.hidden = false;
-  // keep selection visible above the sheet
+  sh.hidden = false; document.body.classList.add('sheetOpen');
+  // keep selection visible above the sheet (the page has extra space at the bottom while the sheet is open)
   const el = $('#page').querySelectorAll('.w')[S.sel.a];
   if (el) { const r = el.getBoundingClientRect(); const top = window.innerHeight - sh.offsetHeight; if (r.bottom > top - 10) window.scrollBy({top: r.bottom - top + 40, behavior: 'smooth'}); }
 }
-function closeSheet() { $('#sheet').hidden = true; S.sel = null; if (!$('#readerView').hidden) markSel(); }
+function closeSheet() { $('#sheet').hidden = true; document.body.classList.remove('sheetOpen'); S.sel = null; if (!$('#readerView').hidden) markSel(); }
 function speak(text) {
   try {
     speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'es-ES'; u.rate = 0.9;
@@ -469,10 +745,10 @@ async function translateOnline(text, out) {
 
 /* ---------------- words view ---------------- */
 function renderWords() {
-  const f = $('#wordFilter').value; const q = $('#wordSearch').value.trim().toLowerCase();
+  const f = $('#wordFilter').value; const q = fold($('#wordSearch').value.trim());
   const src = f === 'phrases' ? [...S.phrases.values()] : [...S.words.values()];
   const keep = r => f === 'phrases' ? r.s > 0 : f === 'known' ? isKnown(r.s) : r.s >= 1 && r.s <= 4;
-  const list = src.filter(r => keep(r) && (!q || r.k.includes(q))).sort((a, b) => (b.d || 0) - (a.d || 0));
+  const list = src.filter(r => keep(r) && (!q || fold(r.k).includes(q))).sort((a, b) => (b.d || 0) - (a.d || 0));
   const lab = s => f === 'phrases' ? 'saved' : isKnown(s) ? '✓ known' : 'not known';
   const cls = s => s >= 1 && s <= 4 ? 'sl' : '';
   $('#wordList').innerHTML = list.slice(0, 400).map(r => `<li><span class="k" data-wk="${esc(r.k)}" data-ph="${f === 'phrases' ? 1 : ''}">${esc(r.k)}</span><span class="g">${esc(r.t || (f === 'phrases' ? (lookupPhrase(r.k.split(' ')) || {defs: [['', '']]}).defs[0][1] : shortGloss(r.k)))}</span><span class="b ${cls(r.s)}">${lab(r.s)}</span></li>`).join('')
@@ -504,50 +780,86 @@ async function runImport(fn) {
 }
 function backupModal() {
   const c = counts();
-  modal(`<div class="sh-head"><div class="sh-word">Back up your words</div><button data-close>✕</button></div>
-  <p class="note">Your ${c.known} known words, ${c.learning} not-known words and saved phrases live only on this device. Save a backup file now and then (to Files or iCloud Drive) so you never lose them.</p>
-  <div class="row"><button id="expBtn" class="primary">Save backup file</button><button id="impBtn">Restore from file</button></div>
+  modal(`<div class="sh-head"><div class="sh-word">Back up</div><button data-close>✕</button></div>
+  <p class="note">The backup file holds your ${c.known} known words, ${c.learning} not-known words, saved phrases, and also your books, reading positions and bookmarks. Save one now and then to Files or iCloud Drive.</p>
+  <div class="row"><button id="expBtn" class="primary">Save backup file</button></div>
+  <h2>Restore</h2>
+  <div class="row"><button id="impBtn">Add from a backup</button><button id="rollBtn">Roll back to a backup</button></div>
+  <p class="note"><b>Add</b> brings back books and any word changes that are newer in the file. <b>Roll back</b> makes your words exactly as they were in the file (also on your other devices, if sync is on).</p>
   <input type="file" id="restoreInput" accept=".json,application/json" hidden>
   <p id="bkMsg" class="note"></p>`);
 }
 async function exportBackup() {
-  const data = {app: 'lector', v: 1, at: new Date().toISOString(), words: [...S.words.values()], phrases: [...S.phrases.values()], lemmaPick: [...S.lemmaPick], settings: S.settings};
-  const blob = new Blob([JSON.stringify(data)], {type: 'application/json'}); const name = `lector-words-${new Date().toISOString().slice(0, 10)}.json`;
+  const texts = await Store.all('texts');
+  const data = {app: 'lector', v: 2, at: new Date().toISOString(), words: [...S.words.values()], phrases: [...S.phrases.values()], lemmaPick: picksList(), progress: [...S.progress.values()], settings: S.settings, texts};
+  const blob = new Blob([JSON.stringify(data)], {type: 'application/json'}); const name = `lector-backup-${new Date().toISOString().slice(0, 10)}.json`;
   try {
     const file = new File([blob], name, {type: 'application/json'});
-    if (navigator.canShare && navigator.canShare({files: [file]})) { await navigator.share({files: [file], title: name}); return; }
+    if (navigator.canShare && navigator.canShare({files: [file]})) { await navigator.share({files: [file], title: name}); $('#bkMsg') && ($('#bkMsg').textContent = 'Backup ready: ' + name); return; }
   } catch (e) { if (e && e.name === 'AbortError') return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   $('#bkMsg') && ($('#bkMsg').textContent = 'Backup saved as ' + name);
 }
-async function restoreBackup(file) {
+async function restoreBackup(file, mode) {
   const d = JSON.parse(await file.text()); if (d.app !== 'lector') throw new Error('That is not a Lector backup file.');
-  await mergeIn(d.words || [], d.phrases || [], d.lemmaPick || []);
-  renderLibrary(); Sync.soon(); return (d.words || []).length;
+  let words = d.words || [], phrases = d.phrases || [];
+  if (mode === 'replace') { // roll back: the backup's words win, and words added since the backup go back to new
+    const now = Date.now(); const inW = new Set(words.map(r => r.k)), inP = new Set(phrases.map(r => r.k));
+    words = words.map(r => ({...r, d: now})).concat([...S.words.values()].filter(r => !inW.has(r.k) && r.s).map(r => ({k: r.k, s: 0, t: '', d: now})));
+    phrases = phrases.map(r => ({...r, d: now})).concat([...S.phrases.values()].filter(r => !inP.has(r.k) && r.s).map(r => ({k: r.k, s: 0, t: '', d: now})));
+  }
+  await mergeIn(words, phrases, d.lemmaPick || [], d.progress || []);
+  let books = 0;
+  if (d.texts && d.texts.length) {
+    const have = new Set((await Store.all('texts')).map(t => t.fp || t.k));
+    for (const t of d.texts) { upgradeText(t); if (!have.has(t.fp) && !have.has(t.k)) { await Store.put('texts', t); books++; } }
+  }
+  await refreshLibrary(); Sync.soon();
+  const bk = books ? ` and added ${books} book${books > 1 ? 's' : ''}` : '';
+  return mode === 'replace' ? `Your words are back to how they were on ${new Date(d.at).toLocaleDateString()}${bk}.` : `Restored ${words.length} words${bk}.`;
 }
 
-
-/* ---------------- merge (used by restore and sync): newest change wins per word ---------------- */
-async function mergeIn(words, phrases, picks) {
+/* ---------------- merge (used by restore and sync): newest change wins ---------------- */
+const picksList = () => [...S.lemmaPick].map(([a, b]) => [a, b, S.pickD.get(a) || 0]);
+async function mergeIn(words, phrases, picks, progress = []) {
   let changed = 0, localNewer = false;
   const one = async (map, store, list) => {
     const seen = new Set(); const put = [];
     for (const r of list) {
       if (!r || !r.k) continue; seen.add(r.k);
-      const mine = map.get(r.k);
-      if (!mine || (r.d || 0) > (mine.d || 0)) { const v = {k: r.k, s: r.s || 0, t: r.t || '', d: r.d || 0}; map.set(r.k, v); put.push(v); }
-      else if ((mine.d || 0) > (r.d || 0) || mine.s !== r.s || (mine.t || '') !== (r.t || '')) localNewer = true;
+      const mine = map.get(r.k); const rd = r.d || 0, md = mine ? mine.d || 0 : -1;
+      if (!mine || rd > md || (rd === md && ((r.s || 0) > mine.s || ((r.s || 0) === mine.s && (r.t || '') > (mine.t || ''))))) { const v = {k: r.k, s: r.s || 0, t: r.t || '', d: rd}; map.set(r.k, v); put.push(v); }
+      else if (md > rd || mine.s !== (r.s || 0) || (mine.t || '') !== (r.t || '')) localNewer = true;
     }
     for (const k of map.keys()) if (!seen.has(k)) localNewer = true;
     if (put.length) { await Store.putMany(store, put); changed += put.length; }
   };
   await one(S.words, 'words', words); await one(S.phrases, 'phrases', phrases);
-  let pickChanged = false;
-  for (const [a, b] of picks) if (!S.lemmaPick.has(a)) { S.lemmaPick.set(a, b); pickChanged = true; }
-  if (S.lemmaPick.size > picks.length) localNewer = true;
-  if (pickChanged) { await Store.put('meta', {k: 'lemmaPick', v: [...S.lemmaPick]}); changed++; }
+  // which dictionary word a spelling belongs to (older files have no date)
+  let pickChanged = false; const seenP = new Set();
+  for (const [a, b, d0] of picks) {
+    if (!a || !b) continue; seenP.add(a); const d = d0 || 0;
+    const mb = S.lemmaPick.get(a), md = S.lemmaPick.has(a) ? S.pickD.get(a) || 0 : -1;
+    if (mb === undefined || d > md || (d === md && b !== mb && b > mb)) { if (mb !== b || md !== d) { S.lemmaPick.set(a, b); S.pickD.set(a, d); pickChanged = true; } }
+    else if (md > d || mb !== b) localNewer = true;
+  }
+  for (const a of S.lemmaPick.keys()) if (!seenP.has(a)) localNewer = true;
+  if (pickChanged) { await Store.put('meta', {k: 'lemmaPick', v: picksList()}); changed++; }
+  // reading positions and bookmarks, per book fingerprint
+  let progChanged = false; const seenB = new Set();
+  for (const r of progress) {
+    if (!r || !r.k) continue; seenB.add(r.k); const mine = S.progress.get(r.k);
+    if (!mine || (r.d || 0) > (mine.d || 0)) { S.progress.set(r.k, r); progChanged = true; }
+    else if ((mine.d || 0) > (r.d || 0)) localNewer = true;
+  }
+  for (const k of S.progress.keys()) if (!seenB.has(k)) localNewer = true;
+  if (progChanged) {
+    await Store.put('meta', {k: 'progress', v: [...S.progress.values()]});
+    if (!$('#libraryView').hidden) renderLibrary();
+  }
   if (changed) { keyCache.clear(); if (S.cur && !$('#readerView').hidden) { S.tokens.forEach(t => t.k = keyFor(t.w)); refreshColours(); } }
-  return {changed, localNewer};
+  return {changed: changed + (progChanged ? 1 : 0), localNewer};
 }
 
 /* ---------------- sync between devices through a private GitHub gist ---------------- */
@@ -575,7 +887,7 @@ const Sync = {
   },
   pack() {
     const arr = m => [...m.values()].map(r => [r.k, r.s, r.t || '', r.d || 0]);
-    return JSON.stringify({app: 'lector', v: 1, at: new Date().toISOString(), w: arr(S.words), p: arr(S.phrases), lp: [...S.lemmaPick]});
+    return JSON.stringify({app: 'lector', v: 1, at: new Date().toISOString(), w: arr(S.words), p: arr(S.phrases), lp: picksList(), b: [...S.progress.values()]});
   },
   async run() {
     if (!this.on()) return;
@@ -590,10 +902,14 @@ const Sync = {
         if (!f) throw new Error('The sync file is missing from your gist.');
         const txt = f.truncated ? await (await fetch(f.raw_url, {cache: 'no-store'})).text() : f.content;
         const d = JSON.parse(txt || '{}'); const un = a => (a || []).map(([k, s, t, dd]) => ({k, s, t, d: dd}));
-        res = await mergeIn(un(d.w), un(d.p), d.lp || []);
+        res = await mergeIn(un(d.w), un(d.p), d.lp || [], d.b || []);
       }
       if (!this.gistId) { const g = await this.api('/gists', {method: 'POST', body: JSON.stringify({description: this.DESC, public: false, files: {[this.FILE]: {content: this.pack()}}})}); this.gistId = g.id; }
-      else if (res.localNewer) await this.api('/gists/' + this.gistId, {method: 'PATCH', body: JSON.stringify({files: {[this.FILE]: {content: this.pack()}}})});
+      else if (res.localNewer) {
+        await this.api('/gists/' + this.gistId, {method: 'PATCH', body: JSON.stringify({files: {[this.FILE]: {content: this.pack()}}})});
+        // another device may have saved at the same moment and overwritten us: check again shortly
+        if (!this.verifying) { this.verifying = true; setTimeout(() => { this.verifying = false; this.run(); }, 20000); }
+      }
       this.last = Date.now(); await this.save();
       if (res.changed && !$('#libraryView').hidden) renderLibrary();
       if (res.changed && !$('#wordsView').hidden) renderWords();
@@ -634,9 +950,9 @@ function syncModal() {
 
 /* ---------------- toast ---------------- */
 let toastT, toastFn;
-function toast(m, actLabel, fn) {
+function toast(m, actLabel, fn, ms) {
   const t = $('#toast'); t.innerHTML = esc(m) + (actLabel ? ` <button id="toastAct">${esc(actLabel)}</button>` : ''); t.hidden = false; toastFn = fn || null;
-  clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, actLabel ? 7000 : 2600);
+  clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms || (actLabel ? 7000 : 2600));
 }
 
 /* ---------------- events ---------------- */
@@ -666,16 +982,23 @@ function wire() {
     }
     if (t.classList.contains('w')) { if (longFired) { longFired = false; return; } return S.settings.quick ? quickTap(+t.dataset.i) : onTap(+t.dataset.i); }
     if (t.dataset.wk !== undefined) return wordSheet(t.dataset.wk, !!t.dataset.ph);
+    if (t.dataset.gopara !== undefined) { closeModal(); return gotoPara(+t.dataset.gopara); }
+    if (t.dataset.toc) return tocModal(t.dataset.toc);
+    if (t.dataset.unmark !== undefined) { const c = S.cur; c.marks.splice(+t.dataset.unmark, 1); showMark(); await Store.put('texts', c); saveProgress(c, true); return tocModal('bm'); }
     switch (t.id) {
       case 'backBtn': if (!$('#readerView').hidden) S.cur = null; show('libraryView'); return refreshLibrary();
       case 'prevBtn': return gotoPage(S.pageIdx - 1);
       case 'nextBtn': return gotoPage(S.pageIdx + 1);
       case 'doneBtn': return finishPage();
-      case 'fsUp': case 'fsDown': S.settings.fs = Math.max(15, Math.min(32, S.settings.fs + (t.id === 'fsUp' ? 2 : -2))); $('#page').style.setProperty('--fs', S.settings.fs + 'px'); return Store.put('meta', {k: 'settings', v: S.settings});
+      case 'fsUp': case 'fsDown': S.settings.fs = Math.max(15, Math.min(32, S.settings.fs + (t.id === 'fsUp' ? 2 : -2))); $('#page').style.setProperty('--fs', S.settings.fs + 'px'); toast('Text size ' + S.settings.fs); return Store.put('meta', {k: 'settings', v: S.settings});
       case 'wordsBtn': show('wordsView'); $('#barTitle').textContent = 'Your words'; return renderWords();
       case 'backupBtn': return backupModal();
       case 'expBtn': return exportBackup();
-      case 'impBtn': return $('#restoreInput').click();
+      case 'impBtn': $('#restoreInput').dataset.mode = 'add'; return $('#restoreInput').click();
+      case 'rollBtn': if (!t.dataset.armed) { t.dataset.armed = '1'; t.textContent = 'Tap again, then pick the file'; return; } $('#restoreInput').dataset.mode = 'replace'; return $('#restoreInput').click();
+      case 'tocBtn': closeSheet(); return tocModal();
+      case 'markBtn': return toggleMark();
+      case 'pgGo': { const n = +$('#pgNum').value; closeModal(); return gotoPage(Math.round(n) - 1); }
       case 'bulkBtn': return bulkKnown();
       case 'toastAct': $('#toast').hidden = true; if (toastFn) { const f = toastFn; toastFn = null; return f(); } return;
       case 'quickBtn': S.settings.quick = !S.settings.quick; Store.put('meta', {k: 'settings', v: S.settings}); closeSheet(); return showQuick();
@@ -692,9 +1015,9 @@ function wire() {
       case 'forget': { const sh = $('#sheet'); await setStatus(sh.dataset.key, 0, !!sh.dataset.phrase); closeSheet(); return renderWords(); }
     }
     if (t.dataset.lemma) { // user picked which word this form belongs to
-      const low = S.tokens[S.sel.a].w.toLowerCase(); S.lemmaPick.set(low, t.dataset.lemma);
-      await Store.put('meta', {k: 'lemmaPick', v: [...S.lemmaPick]}); Sync.soon();
-      S.tokens.forEach(x => { if (x.w.toLowerCase() === low) x.k = t.dataset.lemma; });
+      const low = S.tokens[S.sel.a].w.toLowerCase().normalize('NFC'); S.lemmaPick.set(low, t.dataset.lemma); S.pickD.set(low, Date.now());
+      await Store.put('meta', {k: 'lemmaPick', v: picksList()}); Sync.soon();
+      S.tokens.forEach(x => { if (x.w.toLowerCase().normalize('NFC') === low) x.k = t.dataset.lemma; });
       refreshColours(); return renderSheet();
     }
     if (t.dataset.st) {
@@ -712,13 +1035,20 @@ function wire() {
       runImport(() => kind === 'pdf' ? importPDF(f) : kind === 'epub' ? importEPUB(f) : f.text().then(tx => importPlain(f.name.replace(/\.\w+$/, ''), tx, 'Text')));
     }
     if (e.target.id === 'restoreInput' && e.target.files[0]) {
-      try { const n = await restoreBackup(e.target.files[0]); $('#bkMsg').textContent = `Restored ${n} words.`; } catch (err) { $('#bkMsg').innerHTML = '<span class="err">' + esc(err.message) + '</span>'; }
+      try { $('#bkMsg').textContent = 'Restoring…'; $('#bkMsg').textContent = await restoreBackup(e.target.files[0], e.target.dataset.mode); e.target.value = ''; } catch (err) { $('#bkMsg').innerHTML = '<span class="err">' + esc(err.message) + '</span>'; }
     }
     if (e.target.id === 'wordFilter') renderWords();
   });
   $('#wordSearch').addEventListener('input', renderWords);
+  let findT = null;
+  document.addEventListener('input', e => {
+    if (e.target.id === 'pgSlider') { $('#pgNum').value = e.target.value; }
+    if (e.target.id === 'findQ') { clearTimeout(findT); findT = setTimeout(() => findInBook(e.target.value), 250); }
+  });
+  let scrT = null; window.addEventListener('scroll', () => { clearTimeout(scrT); scrT = setTimeout(onScrollSave, 400); }, {passive: true});
   document.addEventListener('submit', e => {
     e.preventDefault();
+    if (e.target.id === 'findForm') { findInBook($('#findQ').value); return; }
     if (e.target.id === 'webForm') { const u = $('#webUrl').value.trim(); runImport(() => importWeb(u)); }
     if (e.target.id === 'syncForm') {
       const tok = $('#syncTok').value.trim();
@@ -740,10 +1070,11 @@ function wire() {
   pg.addEventListener('contextmenu', e => e.preventDefault());
 }
 async function bulkKnown() {
+  if (dictBusy()) return;
   const ws = $('#bulkText').value.split(/[\s,;]+/).map(w => w.trim()).filter(w => /\p{L}/u.test(w));
-  const now = Date.now(); const recs = [];
-  for (const w of ws) { const k = keyFor(w); const r = S.words.get(k) || {k, t: ''}; r.s = KNOWN; r.d = now; S.words.set(k, r); recs.push(r); }
-  await Store.putMany('words', recs); Sync.soon(); $('#bulkText').value = ''; toast(`${recs.length} words marked known`); renderWords();
+  const now = Date.now(); const recs = [], ks = [], prev = [];
+  for (const w of ws) { const k = keyFor(w); if (ks.includes(k)) continue; ks.push(k); prev.push(S.words.get(k) ? {...S.words.get(k)} : null); const r = S.words.get(k) || {k, t: ''}; r.s = KNOWN; r.d = now; S.words.set(k, r); recs.push(r); }
+  await Store.putMany('words', recs); Sync.soon(); $('#bulkText').value = ''; toast(`${recs.length} words marked known`, 'Undo', () => undoMark(ks, prev)); renderWords();
 }
 
 /* ---------------- sample text so the first open is not empty ---------------- */
@@ -762,14 +1093,14 @@ async function boot() {
   await Store.open();
   const [ws, ps, meta] = await Promise.all([Store.all('words'), Store.all('phrases'), Store.all('meta')]);
   ws.forEach(r => S.words.set(r.k, r)); ps.forEach(r => S.phrases.set(r.k, r));
-  for (const m of meta) { if (m.k === 'settings') Object.assign(S.settings, m.v); if (m.k === 'lemmaPick') m.v.forEach(([a, b]) => S.lemmaPick.set(a, b)); }
+  for (const m of meta) { if (m.k === 'settings') Object.assign(S.settings, m.v); if (m.k === 'lemmaPick') m.v.forEach(([a, b, d]) => { S.lemmaPick.set(a, b); S.pickD.set(a, d || 0); }); if (m.k === 'progress') m.v.forEach(r => S.progress.set(r.k, r)); }
   await Sync.load();
   wire();
   await refreshLibrary();
   Sync.show();
   if (Sync.on()) Sync.run();
   window.addEventListener('online', () => Sync.soon(500));
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Sync.soon(300); else if (Sync.timer) { clearTimeout(Sync.timer); Sync.run(); } });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Sync.soon(300); else { if (S.cur && !$('#readerView').hidden) { onScrollSave(); saveProgress(S.cur, true); } if (Sync.timer) { clearTimeout(Sync.timer); Sync.run(); } } });
   setInterval(() => { if (document.visibilityState === 'visible') { Sync.show(); Sync.soon(0); } }, 120000);
   if (!S.texts.length && !meta.some(m => m.k === 'seeded')) {
     const paras = splitLong(SAMPLE.paras);
@@ -777,7 +1108,18 @@ async function boot() {
     await Store.put('meta', {k: 'seeded', v: 1}); await refreshLibrary();
   }
   if (!Store.db) $('#dictStatus').innerHTML = '<span class="err">This browser is not letting the app save data, so your words will be lost when you close it.</span>';
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const hadSW = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').then(reg => { setInterval(() => reg.update().catch(() => {}), 30 * 60000); }).catch(() => {});
+    // a new version finished installing: offer to switch to it now
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW) toast('Lector has been updated.', 'Reload', () => location.reload(), 60000); });
+  }
+  // on iPhone, Safari and the Home Screen app keep separate data: nudge towards the icon
+  const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (iOS && !navigator.standalone && !window.matchMedia('(display-mode: standalone)').matches) {
+    $('#installNote').hidden = false;
+    $('#installNote').innerHTML = 'Tip: on iPhone, add Lector to your Home Screen (Share button, then <b>Add to Home Screen</b>) and always open it from that icon. Safari and the icon keep separate words and books.';
+  }
   loadDict();
 }
 boot();
