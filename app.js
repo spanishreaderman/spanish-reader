@@ -119,13 +119,12 @@ function shortGloss(k) {
 /* ---------------- word & phrase records ---------------- */
 async function setStatus(k, s, isPhrase) {
   const map = isPhrase ? S.phrases : S.words; const store = isPhrase ? 'phrases' : 'words';
-  if (s === 0 && !isPhrase) { const r = map.get(k); if (r && r.t) { r.s = 0; await Store.put(store, r); } else { map.delete(k); await Store.del(store, k); } return; }
-  if (s === 0 && isPhrase) { map.delete(k); await Store.del(store, k); return; }
-  const r = map.get(k) || {k, t: ''}; r.s = s; r.d = Date.now(); map.set(k, r); await Store.put(store, r);
+  // status 0 is kept as a dated record so a reset also reaches your other devices
+  const r = map.get(k) || {k, t: ''}; r.s = s; r.d = Date.now(); map.set(k, r); await Store.put(store, r); Sync.soon();
 }
 async function setNote(k, t, isPhrase) {
   const map = isPhrase ? S.phrases : S.words; const store = isPhrase ? 'phrases' : 'words';
-  const r = map.get(k) || {k, s: isPhrase ? 1 : 0}; r.t = t; r.d = Date.now(); map.set(k, r); await Store.put(store, r);
+  const r = map.get(k) || {k, s: isPhrase ? 1 : 0}; r.t = t; r.d = Date.now(); map.set(k, r); await Store.put(store, r); Sync.soon();
 }
 
 /* ---------------- text model ---------------- */
@@ -349,7 +348,7 @@ async function gotoPage(i) {
 async function finishPage() {
   const ks = [...newOnPage()];
   const now = Date.now(); const recs = ks.map(k => { const r = S.words.get(k) || {k, t: ''}; r.s = KNOWN; r.d = now; S.words.set(k, r); return r; });
-  if (recs.length) await Store.putMany('words', recs);
+  if (recs.length) { await Store.putMany('words', recs); Sync.soon(); }
   const t = S.cur; const uniq = new Set(S.tokens.map(x => x.k));
   let kn = 0; uniq.forEach(k => { if (statusOf(k) === KNOWN || statusOf(k) === IGNORED) kn++; });
   t.knownPct = Math.round(100 * kn / Math.max(1, uniq.size));
@@ -483,7 +482,7 @@ function backupModal() {
   const c = counts();
   modal(`<div class="sh-head"><div class="sh-word">Back up your words</div><button data-close>✕</button></div>
   <p class="note">Your ${c.known} known words, ${c.learning} learning words and saved phrases live only on this device. Save a backup file now and then (to Files or iCloud Drive) so you never lose them.</p>
-  <div class="row"><button id="expBtn" class="primary">Save backup file</button><label class="chipwrap"><button id="impBtn">Restore from file</button></label></div>
+  <div class="row"><button id="expBtn" class="primary">Save backup file</button><button id="impBtn">Restore from file</button></div>
   <input type="file" id="restoreInput" accept=".json,application/json" hidden>
   <p id="bkMsg" class="note"></p>`);
 }
@@ -499,11 +498,114 @@ async function exportBackup() {
 }
 async function restoreBackup(file) {
   const d = JSON.parse(await file.text()); if (d.app !== 'lector') throw new Error('That is not a Lector backup file.');
-  for (const r of d.words || []) S.words.set(r.k, r); for (const r of d.phrases || []) S.phrases.set(r.k, r);
-  for (const [a, b] of d.lemmaPick || []) S.lemmaPick.set(a, b);
-  await Store.putMany('words', d.words || []); await Store.putMany('phrases', d.phrases || []);
-  await Store.put('meta', {k: 'lemmaPick', v: [...S.lemmaPick]});
-  keyCache.clear(); renderLibrary(); return (d.words || []).length;
+  await mergeIn(d.words || [], d.phrases || [], d.lemmaPick || []);
+  renderLibrary(); Sync.soon(); return (d.words || []).length;
+}
+
+
+/* ---------------- merge (used by restore and sync): newest change wins per word ---------------- */
+async function mergeIn(words, phrases, picks) {
+  let changed = 0, localNewer = false;
+  const one = async (map, store, list) => {
+    const seen = new Set(); const put = [];
+    for (const r of list) {
+      if (!r || !r.k) continue; seen.add(r.k);
+      const mine = map.get(r.k);
+      if (!mine || (r.d || 0) > (mine.d || 0)) { const v = {k: r.k, s: r.s || 0, t: r.t || '', d: r.d || 0}; map.set(r.k, v); put.push(v); }
+      else if ((mine.d || 0) > (r.d || 0) || mine.s !== r.s || (mine.t || '') !== (r.t || '')) localNewer = true;
+    }
+    for (const k of map.keys()) if (!seen.has(k)) localNewer = true;
+    if (put.length) { await Store.putMany(store, put); changed += put.length; }
+  };
+  await one(S.words, 'words', words); await one(S.phrases, 'phrases', phrases);
+  let pickChanged = false;
+  for (const [a, b] of picks) if (!S.lemmaPick.has(a)) { S.lemmaPick.set(a, b); pickChanged = true; }
+  if (S.lemmaPick.size > picks.length) localNewer = true;
+  if (pickChanged) { await Store.put('meta', {k: 'lemmaPick', v: [...S.lemmaPick]}); changed++; }
+  if (changed) { keyCache.clear(); if (S.cur && !$('#readerView').hidden) { S.tokens.forEach(t => t.k = keyFor(t.w)); refreshColours(); } }
+  return {changed, localNewer};
+}
+
+/* ---------------- sync between devices through a private GitHub gist ---------------- */
+const Sync = {
+  FILE: 'lector-words.json', DESC: 'Lector word sync (keep this, the app uses it)',
+  token: '', gistId: '', last: 0, busy: false, again: false, timer: null, err: '',
+  async load() { const m = await Store.get('meta', 'sync'); if (m) Object.assign(this, {token: m.token || '', gistId: m.gistId || '', last: m.last || 0}); },
+  async save() { await Store.put('meta', {k: 'sync', token: this.token, gistId: this.gistId, last: this.last}); },
+  on() { return !!this.token; },
+  soon(ms = 8000) { if (!this.on()) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.run(), ms); },
+  async api(path, opt = {}) {
+    const r = await fetch('https://api.github.com' + path, {...opt, cache: 'no-store', headers: {'Authorization': 'Bearer ' + this.token, 'Accept': 'application/vnd.github+json', ...(opt.body ? {'Content-Type': 'application/json'} : {})}});
+    if (r.status === 401) throw new Error('GitHub did not accept the sync code. It may have been typed wrong or expired.');
+    if (r.status === 403 || r.status === 404) throw new Error('The sync code is missing the "gist" permission (GitHub said ' + r.status + ').');
+    if (!r.ok) throw new Error('GitHub error ' + r.status);
+    return r.json();
+  },
+  async findGist() {
+    for (let p = 1; p <= 10; p++) {
+      const list = await this.api('/gists?per_page=100&page=' + p);
+      const g = list.find(g => g.files && g.files[this.FILE]); if (g) return g.id;
+      if (list.length < 100) break;
+    }
+    return '';
+  },
+  pack() {
+    const arr = m => [...m.values()].map(r => [r.k, r.s, r.t || '', r.d || 0]);
+    return JSON.stringify({app: 'lector', v: 1, at: new Date().toISOString(), w: arr(S.words), p: arr(S.phrases), lp: [...S.lemmaPick]});
+  },
+  async run() {
+    if (!this.on()) return;
+    if (this.busy) { this.again = true; return; }
+    if (navigator.onLine === false) { this.err = 'Offline. Will sync when you are back online.'; this.show(); return; }
+    this.busy = true; this.err = ''; this.show('Syncing…');
+    try {
+      if (!this.gistId) this.gistId = await this.findGist();
+      let res = {changed: 0, localNewer: true};
+      if (this.gistId) {
+        const g = await this.api('/gists/' + this.gistId); const f = g.files[this.FILE];
+        if (!f) throw new Error('The sync file is missing from your gist.');
+        const txt = f.truncated ? await (await fetch(f.raw_url, {cache: 'no-store'})).text() : f.content;
+        const d = JSON.parse(txt || '{}'); const un = a => (a || []).map(([k, s, t, dd]) => ({k, s, t, d: dd}));
+        res = await mergeIn(un(d.w), un(d.p), d.lp || []);
+      }
+      if (!this.gistId) { const g = await this.api('/gists', {method: 'POST', body: JSON.stringify({description: this.DESC, public: false, files: {[this.FILE]: {content: this.pack()}}})}); this.gistId = g.id; }
+      else if (res.localNewer) await this.api('/gists/' + this.gistId, {method: 'PATCH', body: JSON.stringify({files: {[this.FILE]: {content: this.pack()}}})});
+      this.last = Date.now(); await this.save();
+      if (res.changed && !$('#libraryView').hidden) renderLibrary();
+      if (res.changed && !$('#wordsView').hidden) renderWords();
+    } catch (e) { this.err = e.message || String(e); }
+    this.busy = false; this.show();
+    if (this.again) { this.again = false; this.soon(1500); }
+  },
+  label() {
+    if (!this.on()) return 'Sync: off';
+    if (this.busy) return 'Syncing…';
+    if (this.err) return 'Sync: problem';
+    if (!this.last) return 'Sync: on';
+    const m = Math.round((Date.now() - this.last) / 60000);
+    return 'Synced ' + (m < 1 ? 'just now' : m < 60 ? m + ' min ago' : new Date(this.last).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit'}));
+  },
+  show() {
+    const b = $('#syncBtn'); if (b) b.textContent = this.label();
+    const st = $('#syncState'); if (st) st.innerHTML = this.err ? '<span class="err">' + esc(this.err) + '</span>' : esc(this.label());
+  }
+};
+const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Lector%20sync';
+function syncModal() {
+  if (!Sync.on()) return modal(`<div class="sh-head"><div class="sh-word">Sync your words</div><button data-close>✕</button></div>
+  <p class="note">Keep your known and learning words the same on your iPhone and your Mac. They are stored in a private file on your GitHub account. Do this once on each device.</p>
+  <ol class="steps">
+   <li><a href="${TOKEN_URL}" target="_blank" rel="noopener">Open GitHub to make a sync code</a>. Sign in if asked.</li>
+   <li>Set <b>Expiration</b> to <b>No expiration</b>. Leave only <b>gist</b> ticked. Tap <b>Generate token</b> at the bottom.</li>
+   <li>Copy the code that starts with <b>ghp_</b> and paste it below. Save it somewhere safe too (for example in Notes), because you will paste the same code on your other device.</li>
+  </ol>
+  <form id="syncForm" class="form"><label for="syncTok">Sync code</label><input id="syncTok" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ghp_…" required><button class="primary wide" style="margin-top:10px">Turn on sync</button></form>
+  <p id="syncState" class="note"></p>`);
+  modal(`<div class="sh-head"><div class="sh-word">Sync is on</div><button data-close>✕</button></div>
+  <p class="note">Your words sync automatically a few seconds after each change, and whenever you open the app. Reading progress and books stay on each device.</p>
+  <p id="syncState" class="note"></p>
+  <div class="row"><button id="syncNow" class="primary">Sync now</button><button id="syncOff">Turn off on this device</button></div>`);
+  Sync.show();
 }
 
 /* ---------------- toast ---------------- */
@@ -542,6 +644,9 @@ function wire() {
       case 'expBtn': return exportBackup();
       case 'impBtn': return $('#restoreInput').click();
       case 'bulkBtn': return bulkKnown();
+      case 'syncBtn': return syncModal();
+      case 'syncNow': return Sync.run();
+      case 'syncOff': if (t.dataset.armed) { Sync.token = ''; Sync.gistId = ''; Sync.last = 0; Sync.err = ''; await Sync.save(); Sync.show(); return syncModal(); } t.dataset.armed = '1'; t.textContent = 'Tap again to turn off'; return;
       case 'shClose': return closeSheet();
       case 'say': { const sh = $('#sheet'); return speak(S.sel ? phraseText() : sh.dataset.key); }
       case 'sentSay': return speak(sentenceAround(S.sel.a));
@@ -553,7 +658,7 @@ function wire() {
     }
     if (t.dataset.lemma) { // user picked which word this form belongs to
       const low = S.tokens[S.sel.a].w.toLowerCase(); S.lemmaPick.set(low, t.dataset.lemma);
-      await Store.put('meta', {k: 'lemmaPick', v: [...S.lemmaPick]});
+      await Store.put('meta', {k: 'lemmaPick', v: [...S.lemmaPick]}); Sync.soon();
       S.tokens.forEach(x => { if (x.w.toLowerCase() === low) x.k = t.dataset.lemma; });
       refreshColours(); return renderSheet();
     }
@@ -580,6 +685,12 @@ function wire() {
   document.addEventListener('submit', e => {
     e.preventDefault();
     if (e.target.id === 'webForm') { const u = $('#webUrl').value.trim(); runImport(() => importWeb(u)); }
+    if (e.target.id === 'syncForm') {
+      const tok = $('#syncTok').value.trim();
+      if (!/^(ghp_|github_pat_)\w{20,}/.test(tok)) { $('#syncState').innerHTML = '<span class="err">That does not look like a GitHub code. It should start with ghp_</span>'; return; }
+      Sync.token = tok; Sync.gistId = ''; Sync.save().then(() => Sync.run()).then(() => { if (Sync.err) { $('#syncState').innerHTML = '<span class="err">' + esc(Sync.err) + '</span>'; Sync.token = ''; Sync.save(); } else { toast('Sync is on'); syncModal(); } });
+      return;
+    }
     if (e.target.id === 'pasteForm') { const ti = $('#pTitle').value.trim(), tx = $('#pText').value; runImport(() => importPlain(ti || tx.trim().split(/\s+/).slice(0, 6).join(' '), tx, 'Pasted')); }
   });
   $('#scrim').addEventListener('click', closeModal);
@@ -588,7 +699,7 @@ async function bulkKnown() {
   const ws = $('#bulkText').value.split(/[\s,;]+/).map(w => w.trim()).filter(w => /\p{L}/u.test(w));
   const now = Date.now(); const recs = [];
   for (const w of ws) { const k = keyFor(w); const r = S.words.get(k) || {k, t: ''}; r.s = KNOWN; r.d = now; S.words.set(k, r); recs.push(r); }
-  await Store.putMany('words', recs); $('#bulkText').value = ''; toast(`${recs.length} words marked known`); renderWords();
+  await Store.putMany('words', recs); Sync.soon(); $('#bulkText').value = ''; toast(`${recs.length} words marked known`); renderWords();
 }
 
 /* ---------------- sample text so the first open is not empty ---------------- */
@@ -608,8 +719,14 @@ async function boot() {
   const [ws, ps, meta] = await Promise.all([Store.all('words'), Store.all('phrases'), Store.all('meta')]);
   ws.forEach(r => S.words.set(r.k, r)); ps.forEach(r => S.phrases.set(r.k, r));
   for (const m of meta) { if (m.k === 'settings') Object.assign(S.settings, m.v); if (m.k === 'lemmaPick') m.v.forEach(([a, b]) => S.lemmaPick.set(a, b)); }
+  await Sync.load();
   wire();
   await refreshLibrary();
+  Sync.show();
+  if (Sync.on()) Sync.run();
+  window.addEventListener('online', () => Sync.soon(500));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') Sync.soon(300); else if (Sync.timer) { clearTimeout(Sync.timer); Sync.run(); } });
+  setInterval(() => { if (document.visibilityState === 'visible') { Sync.show(); Sync.soon(0); } }, 120000);
   if (!S.texts.length && !meta.some(m => m.k === 'seeded')) {
     const paras = splitLong(SAMPLE.paras);
     await Store.put('texts', {k: 'sample', title: SAMPLE.title, source: 'Sample', added: Date.now(), paras, pages: paginate(paras, 400), page: 0});
@@ -620,5 +737,5 @@ async function boot() {
   loadDict();
 }
 boot();
-window.__lector = {S, Dict, candidates, keyFor};
+window.__lector = {S, Dict, candidates, keyFor, Sync};
 })();

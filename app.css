@@ -44,7 +44,11 @@ h2{font-size:15px;color:var(--muted);font-weight:600;margin:24px 0 10px}
 .lib .meter i{display:block;height:100%;background:var(--ok)}
 .lib .del{background:transparent;border:0;color:var(--muted);font-size:14px;padding:8px}
 .toolsRow{display:flex;gap:8px;margin-top:24px}
-.toolsRow button{flex:1}
+.toolsRow{flex-wrap:wrap}
+.toolsRow button{flex:1 1 30%}
+.steps{padding-left:22px;margin:8px 0}
+.steps li{margin-bottom:8px}
+.steps a{color:var(--accent)}
 .page{font-family:Georgia,"Iowan Old Style","Times New Roman",serif;font-size:var(--fs,21px);line-height:1.75;overflow-wrap:break-word;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .page p{margin:0 0 1em}
 .page h3{font-size:1.15em;margin:1.2em 0 .6em}
