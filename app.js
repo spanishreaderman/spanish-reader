@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.8'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.9'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -1086,7 +1086,7 @@ const Sync = {
 const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Lector%20sync';
 function syncModal() {
   if (!Sync.on()) return modal(`<div class="sh-head"><div class="sh-word">Sync your words</div><button data-close>✕</button></div>
-  <p class="note">Keep your known words the same on your iPhone and your Mac. They are stored in a private file on your GitHub account. Do this once on each device.</p>
+  <p class="note">Keep your known words the same on your iPhone, iPad and Mac. They are stored in a private file on your GitHub account. Do this once on each device.</p>
   <ol class="steps">
    <li><a href="${TOKEN_URL}" target="_blank" rel="noopener">Open GitHub to make a sync code</a>. Sign in if asked.</li>
    <li>Set <b>Expiration</b> to <b>No expiration</b>. Leave only <b>gist</b> ticked. Tap <b>Generate token</b> at the bottom.</li>
@@ -1226,6 +1226,7 @@ function wire() {
   $('#scrim').addEventListener('click', closeModal);
   // keyboard (Mac): Q toggles Quick mark while reading
   document.addEventListener('keydown', e => {
+    if (!e.metaKey && !e.ctrlKey && e.key && e.key.length === 1) document.body.classList.add('haskb'); // a keyboard is attached (e.g. iPad): show the hotkey letters
     if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName)) return;
     if ((e.key === 'q' || e.key === 'Q') && !$('#readerView').hidden) { e.preventDefault(); const qb = $('#quickBtn'); if (qb) qb.click(); }
     // A: mark the word in the open meaning panel as known and close the panel
@@ -1321,7 +1322,7 @@ async function boot() {
   const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   if (iOS && !navigator.standalone && !window.matchMedia('(display-mode: standalone)').matches) {
     $('#installNote').hidden = false;
-    $('#installNote').innerHTML = 'Tip: on iPhone, add Lector to your Home Screen (Share button, then <b>Add to Home Screen</b>) and always open it from that icon. Safari and the icon keep separate words and books.';
+    $('#installNote').innerHTML = 'Tip: on iPhone or iPad, add Lector to your Home Screen (Share button, then <b>Add to Home Screen</b>) and always open it from that icon. Safari and the icon keep separate words and books.';
   }
   loadDict();
 }
