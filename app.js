@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '1.9'; // raise with every release, together with VERSION in sw.js
+const VERSION = '2.0'; // raise with every release, together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -672,7 +672,6 @@ async function onTap(i) {
   if (dictBusy()) return;
   if (S.sel && S.sel.a === i && S.sel.b === i) { closeSheet(); return; }
   S.sel = {a: i, b: i}; markSel();
-  if (!S.session.has(S.tokens[i].k)) S.session.set(S.tokens[i].k, statusOf(S.tokens[i].k));
   const k = S.tokens[i].k;
   if (statusOf(k) === 0 && !S.tokens[i].name) { await setStatus(k, 1); refreshColours(); } // looked up = not known; Finish page will leave it blue
   renderSheet();
@@ -714,7 +713,7 @@ function renderSheet() {
    ${body}
    <input id="note" placeholder="Your own meaning or note (optional)" value="${esc(rec && rec.t || '')}" autocomplete="off">
    <div class="status two" role="group" aria-label="Do you know it">${levels.map(([v, l, c, on]) => `<button class="${c}${on ? ' on' : ''}" data-st="${v}">${l}</button>`).join('')}</div>
-   <div class="note">${isPhrase ? 'Saved phrases are underlined wherever they appear.' : 'Words you tap turn yellow for this reading session. Words marked not known stay that way when you finish the page.'}</div>
+   <div class="note">${isPhrase ? 'Saved phrases are underlined wherever they appear.' : 'Words you mark as known turn yellow for this reading session. Words you only look up stay blue.'}</div>
    ${isPhrase ? '<div class="sentence"><div class="es">' + esc(phraseText()) + '</div><div class="en" id="phEn"></div><div class="row"><button id="phTr">Translate phrase (online)</button></div></div>' : '<div class="note">To translate a phrase, drag across its words. On iPhone, hold a word for a moment, then drag.</div>'}
    <div class="sentence"><div class="es">${esc(sentenceAround(S.sel.a))}</div><div class="en" id="sentEn"></div><div class="row"><button id="sentTr">Translate sentence (online)</button><button id="sentSay">Listen</button></div></div>
   </div>`;
@@ -1020,6 +1019,7 @@ function wire() {
     }
     if (t.dataset.st) {
       const sh = $('#sheet'); const k = sh.dataset.key; const ph = !!sh.dataset.phrase; const v = +t.dataset.st;
+      if (!ph) { if (isKnown(v)) { if (!S.session.has(k)) S.session.set(k, statusOf(k)); } else S.session.delete(k); } // marked known this session = yellow
       await setStatus(k, v, ph);
       if (!$('#readerView').hidden) { refreshColours(); if (isKnown(v)) { closeSheet(); } else renderSheet(); }
       else { renderWords(); wordSheet(k, ph); }
