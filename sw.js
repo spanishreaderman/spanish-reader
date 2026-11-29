@@ -1,7 +1,7 @@
 /* Offline support: everything the app needs is cached on first visit.
    Bump V for every app release. Bump DATA only when files in data/ change,
    so phones don't re-download the 15 MB dictionary for every app update. */
-const V = 'lector-v5';
+const V = 'lector-v6';
 const DATA = 'lector-data-v1';
 const APP = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png',
   'vendor/pdf.min.js', 'vendor/pdf.worker.min.js', 'vendor/jszip.min.js'];
