@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.19'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.20'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -607,9 +607,9 @@ function scrollToPara(pi) {
   const sc = RV(); const top0 = sc.getBoundingClientRect().top;
   if (el && pi !== S.cur.pages[S.pageIdx][0]) sc.scrollTop = el.getBoundingClientRect().top - top0 + sc.scrollTop - 14; else sc.scrollTop = 0;
 }
-function renderPage() {
-  const t = S.cur; if (!t) return;
-  const [a, b] = t.pages[S.pageIdx];
+// Builds the HTML for one page (also used for the neighbouring page that slides in while you swipe)
+function pageHtml(idx) {
+  const t = S.cur; const [a, b] = t.pages[idx];
   const toks = []; let html = '';
   for (let pi = a; pi < b; pi++) {
     let p = t.paras[pi]; const head = p.startsWith('§ '); if (head) p = p.slice(2);
@@ -628,6 +628,12 @@ function renderPage() {
     inner += gap(p.slice(last));
     html += head ? `<h3 data-p="${pi}">${inner}</h3>` : `<p data-p="${pi}">${inner}</p>`;
   }
+  return {html, toks};
+}
+function renderPage() {
+  const t = S.cur; if (!t) return;
+  const a = t.pages[S.pageIdx][0];
+  const {html, toks} = pageHtml(S.pageIdx);
   S.tokens = toks;
   const pg = $('#page'); pg.style.setProperty('--fs', S.settings.fs + 'px'); pg.innerHTML = html;
   markPhrases();
@@ -638,9 +644,9 @@ function renderPage() {
   $('#nextBtn').disabled = S.pageIdx >= t.pages.length - 1;
   updateDoneBtn(); showMark();
 }
-function markPhrases() {
+function markPhrases(root = $('#page'), T = S.tokens) {
   if (!S.phrases.size) return;
-  const T = S.tokens; const spans = $('#page').querySelectorAll('.w');
+  const spans = root.querySelectorAll('.w');
   for (let i = 0; i < T.length; i++) {
     let s = T[i].w.toLowerCase();
     for (let j = i + 1; j < Math.min(T.length, i + 16) && T[j].p === T[i].p; j++) {
@@ -1376,6 +1382,78 @@ function wire() {
   // while a touch selection is running, stop the page from scrolling
   pg.addEventListener('touchmove', e => { if (drag && drag.active) e.preventDefault(); }, {passive: false});
   pg.addEventListener('contextmenu', e => e.preventDefault());
+
+  /* Swipe to turn pages, like a book app on iPhone: swipe left = next page, right = previous. The page follows the finger
+     and the neighbouring page slides in beside it; let go past a third of the screen, or flick, to turn. A mostly vertical
+     move scrolls the text as before; holding a word to select a phrase, and touches that start at the very edge of the
+     screen (Safari's back swipe), are left alone. With Reduce Motion on, a swipe turns the page without the slide. */
+  const rv = RV(); const chap = $('#chapNow');
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  let sw = null, anim = null, noClickUntil = 0, curX = 0;
+  const peek = document.createElement('div'); peek.className = 'peek'; peek.setAttribute('aria-hidden', 'true'); peek.hidden = true;
+  peek.innerHTML = '<div class="chapnow"></div><article class="page" lang="es"></article>'; document.body.appendChild(peek);
+  const setX = (x, ms, ease) => {
+    curX = x; const tr = ms ? `transform ${ms}ms ${ease || 'cubic-bezier(.25,.8,.3,1)'}` : 'none';
+    for (const el of [chap, pg, peek]) { el.style.transition = tr; el.style.transform = x ? `translate3d(${x}px,0,0)` : ''; }
+  };
+  const showPeek = dir => { // draw the page that would come next, just off screen on that side
+    const idx = S.pageIdx + dir; peek.dataset.dir = dir;
+    if (idx < 0 || idx >= S.cur.pages.length) { peek.hidden = true; return false; }
+    const {html, toks} = pageHtml(idx); const art = peek.lastChild; art.style.setProperty('--fs', S.settings.fs + 'px'); art.innerHTML = html; markPhrases(art, toks);
+    const ch = chapterAt(S.cur, S.cur.pages[idx][0]); peek.firstChild.textContent = ch ? ch.title : '';
+    const r = rv.getBoundingClientRect(), c = chap.getBoundingClientRect(); const padT = parseFloat(getComputedStyle(rv).paddingTop) || 0;
+    // fixed on screen where the page's top line sits after turning (scrolled to the top), one screen width to the side
+    Object.assign(peek.style, {top: (r.top + padT) + 'px', left: (c.left - curX + dir * r.width) + 'px', width: c.width + 'px', height: Math.max(0, r.height - padT) + 'px'});
+    peek.hidden = false; return true;
+  };
+  const finish = () => { // end a running slide straight away (a new swipe or a button press arrived)
+    if (!anim) return; const a = anim; anim = null; clearTimeout(a.t);
+    setX(0); peek.hidden = true; if (a.dir) gotoPage(S.pageIdx + a.dir);
+  };
+  const settle = (dir, from, v) => { // dir 0 = spring back
+    const W = rv.clientWidth; const to = dir ? -dir * W : 0; const dist = Math.abs(to - from);
+    const ms = Math.round(Math.max(140, Math.min(320, dist / Math.max(Math.abs(v), 1.6))));
+    anim = {dir, t: setTimeout(finish, ms + 40)}; setX(to, ms);
+  };
+  rv.addEventListener('touchstart', e => {
+    finish();
+    if (e.touches.length !== 1 || !S.cur || e.target.closest('.pageNav')) { sw = null; return; }
+    const t = e.touches[0]; const edge = 22;
+    if (t.clientX < edge || t.clientX > innerWidth - edge) { sw = null; return; } // leave Safari's back / forward swipe alone
+    sw = {x: t.clientX, y: t.clientY, dx: 0, mode: '', pts: [{x: t.clientX, t: e.timeStamp}]};
+  }, {passive: true});
+  rv.addEventListener('touchmove', e => {
+    if (!sw) return; if (e.touches.length !== 1) { if (sw.mode === 'h') settle(0, sw.dx, 0); sw = null; return; }
+    const t = e.touches[0]; const dx = t.clientX - sw.x, dy = t.clientY - sw.y;
+    if (!sw.mode) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (drag && drag.active) { sw = null; return; } // a phrase selection is running
+      if (Math.abs(dx) < Math.abs(dy) * 1.2) { sw = null; return; } // vertical: normal scrolling
+      sw.mode = 'h'; sw.x = t.clientX; clearTimeout(lpT); drag = null; // start from here so the page doesn't jump
+      sw.dir = dx < 0 ? 1 : -1; sw.can = calm.matches ? false : showPeek(sw.dir);
+    }
+    e.preventDefault();
+    const d = t.clientX - sw.x; sw.dx = d;
+    sw.pts.push({x: t.clientX, t: e.timeStamp}); if (sw.pts.length > 6) sw.pts.shift();
+    if (calm.matches) return;
+    const dir = d < 0 ? 1 : -1;
+    if (dir !== sw.dir && d !== 0) { sw.dir = dir; sw.can = showPeek(dir); }
+    setX(sw.can ? d : d * 0.25); // at the first or last page it only gives a little
+  }, {passive: false});
+  const swEnd = e => {
+    const s = sw; sw = null; if (!s || s.mode !== 'h') return;
+    noClickUntil = Date.now() + 400;
+    const p = s.pts, a = p[0], b = p[p.length - 1]; const v = b.t > a.t ? (b.x - a.x) / (b.t - a.t) : 0; // px per ms
+    const W = rv.clientWidth; const dir = s.dx < 0 ? 1 : -1;
+    const ok = S.pageIdx + dir >= 0 && S.pageIdx + dir < S.cur.pages.length;
+    const go = ok && e.type === 'touchend' && (Math.abs(s.dx) > W / 3 || (Math.abs(v) > 0.35 && Math.sign(v) === Math.sign(s.dx) && Math.abs(s.dx) > 24));
+    if (calm.matches) { if (go) gotoPage(S.pageIdx + dir); return; }
+    settle(go ? dir : 0, s.dx, v);
+  };
+  rv.addEventListener('touchend', swEnd); rv.addEventListener('touchcancel', swEnd);
+  // a swipe is not a tap: don't let it open a word
+  rv.addEventListener('click', e => { if (Date.now() < noClickUntil && !e.target.closest('.pageNav')) { e.stopPropagation(); e.preventDefault(); } }, true);
+  for (const id of ['prevBtn', 'nextBtn']) $('#' + id).addEventListener('pointerdown', finish);
 }
 async function bulkKnown() {
   if (dictBusy()) return;

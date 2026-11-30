@@ -228,3 +228,8 @@ body.reading .pageNav button{min-height:38px;padding:4px 8px;font-size:15px}
 .mini-btns .bn,.row .bn{background:transparent;border:1px dashed var(--muted);color:var(--muted)}
 .row .bn{width:100%}
 .row .bn.on{border-style:solid}
+/* swipe to turn pages: the neighbouring page that slides in beside the one you are reading */
+body.reading #readerView{overflow-x:hidden;touch-action:pan-y pinch-zoom}
+body.reading .page{touch-action:pan-y pinch-zoom}
+.peek{position:fixed;z-index:1;overflow:hidden;pointer-events:none;box-sizing:border-box}
+.peek[hidden]{display:none}
