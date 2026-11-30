@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.20'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.21'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -230,8 +230,9 @@ async function addText(title, paras, source, chapters, extra) {
   t.fp = fingerprint(t.title, paras);
   if (extra) Object.assign(t, extra);
   const pr = S.progress.get(t.fp); if (pr) applyProgress(t, pr); // already reading this book on another device
+  const lk = libKey(t); const le = lk && S.lib.get(lk); if (le && CATS.includes(le.c)) t.cat = le.c; // category chosen on another device
   await Store.put('texts', t);
-  const lk = libKey(t); if (lk && libHidden.delete(lk)) await saveHidden();
+  if (lk && libHidden.delete(lk)) await saveHidden();
   if (lk && !S.lib.has(lk)) { S.lib.set(lk, {k: lk, ti: t.title, d: Date.now()}); await saveLib(); }
   await refreshLibrary();
   if (!quiet) openText(id);
@@ -246,6 +247,37 @@ async function saveHidden() { await Store.put('meta', {k: 'libHidden', v: [...li
 async function backfillLib() { // books added before this version join the list
   let n = 0; for (const t of S.texts) { const k = libKey(t); if (k && !S.lib.has(k)) { S.lib.set(k, {k, ti: t.title, d: t.added || Date.now()}); n++; } }
   if (n) await saveLib();
+}
+/* ---------------- library categories: Books, Articles, Other ---------------- */
+// Worked out from how something was added (web page = article, EPUB or starter-shelf story = book, long PDF/text = book,
+// anything else = other). You can move an item yourself; that choice is saved on the item (t.cat) and, for
+// starter-shelf stories and web pages, travels with the synced library list (c, cd) so other devices sort it the same.
+const CATS = ['books', 'articles', 'other'];
+const CAT_NAME = {all: 'All', books: 'Books', articles: 'Articles', other: 'Other'};
+const BOOK_WORDS = 15000; // a PDF or text this long is treated as a book
+const autoCatMemo = new Map();
+function autoCat(t) {
+  if (t.shelf || t.source === 'EPUB') return 'books';
+  if (/^https?:\/\//i.test(t.source || '')) return 'articles';
+  let n = autoCatMemo.get(t.k);
+  if (n == null) { n = 0; for (const p of t.paras || []) { n += nWords(p); if (n >= BOOK_WORDS) break; } autoCatMemo.set(t.k, n); }
+  return n >= BOOK_WORDS ? 'books' : 'other';
+}
+const catOf = t => CATS.includes(t.cat) ? t.cat : autoCat(t);
+let libCat = 'all';
+try { const c = localStorage.getItem('libCat'); if (c === 'all' || CATS.includes(c)) libCat = c; } catch (e) {}
+function catModal(id) {
+  const t = S.texts.find(x => x.k === id); if (!t) return;
+  const cur = catOf(t), auto = autoCat(t);
+  modal(`<div class="sh-head"><div class="sh-word">Move to…</div><button data-close aria-label="Close">✕</button></div><p class="note">${esc(t.title)}</p><div class="catPick">${CATS.map(c => `<button data-setcat="${c}" data-id="${esc(t.k)}" class="${c === cur ? 'primary' : ''}" aria-pressed="${c === cur}">${CAT_NAME[c]}${c === auto ? ' <small>(automatic)</small>' : ''}</button>`).join('')}</div>`);
+}
+async function setCat(id, c) {
+  const t = await Store.get('texts', id); if (!t || !CATS.includes(c)) return;
+  if (c === autoCat(t)) delete t.cat; else t.cat = c; // picking the automatic one goes back to automatic sorting
+  await Store.put('texts', t);
+  const lk = libKey(t); const e = lk && S.lib.get(lk);
+  if (e) { e.c = t.cat || ''; e.cd = Date.now(); await saveLib(); }
+  closeModal(); await refreshLibrary(); toast(`Moved to ${CAT_NAME[c]}`);
 }
 function libMissing() { const have = new Set(S.texts.map(libKey).filter(Boolean)); return [...S.lib.values()].filter(e => !have.has(e.k) && !libHidden.has(e.k)); }
 async function fetchLibrary() {
@@ -575,19 +607,25 @@ function renderLibrary() {
   $('#stats').innerHTML = `<button id="statBtn" class="stat known" aria-label="Known words and phrases: open Your words"><b>${(c.known + c.phrases).toLocaleString()}</b><span>Known words and phrases</span><i class="go">Your words ›</i></button>`;
   renderShelf(); renderLibNote();
   const ul = $('#libList'); const cont = $('#continue');
-  if (!S.texts.length) { ul.innerHTML = '<li class="note">Nothing here yet. Import a PDF, EPUB or web page above.</li>'; cont.hidden = true; return; }
+  const tabs = $('#catTabs');
+  if (!S.texts.length) { tabs.hidden = true; ul.innerHTML = '<li class="note">Nothing here yet. Import a PDF, EPUB or web page above.</li>'; cont.hidden = true; return; }
+  const n = {all: S.texts.length, books: 0, articles: 0, other: 0}; for (const t of S.texts) n[catOf(t)]++;
+  tabs.hidden = false;
+  tabs.innerHTML = ['all', ...CATS].map(c => `<button data-cat="${c}" class="${c === libCat ? 'on' : ''}" aria-pressed="${c === libCat}">${CAT_NAME[c]}<small>${n[c]}</small></button>`).join('');
   const last = S.texts.find(t => t.opened && !t.done);
   if (last) {
     const x = libProgress(last); const ch = x.pages.length ? chapterAt(x, x.pages[Math.min(x.page || 0, x.pages.length - 1)][0]) : null;
     cont.hidden = false;
     cont.innerHTML = `<button class="contCard" data-open="${esc(last.k)}"><span class="lbl">Continue reading</span><b>${esc(last.title)}</b><span>${ch ? esc(ch.title) + ' · ' : ''}page ${(x.page || 0) + 1} of ${x.pages.length} · ${pctRead(x)}%</span><div class="meter"><i style="width:${pctRead(x)}%"></i></div></button>`;
   } else cont.hidden = true;
-  ul.innerHTML = S.texts.map(t0 => {
+  const shown = libCat === 'all' ? S.texts : S.texts.filter(t => catOf(t) === libCat);
+  if (!shown.length) { ul.innerHTML = `<li class="note">No ${CAT_NAME[libCat].toLowerCase()} yet. Tap Move on any item to put it here.</li>`; return; }
+  ul.innerHTML = shown.map(t0 => {
     const t = libProgress(t0); const pct = pctRead(t);
     const kp = t.knownPct != null ? ` · ${t.knownPct}% of words known` : '';
     const where = t.done ? 'finished' : `page ${(t.page || 0) + 1} of ${t.pages.length} · ${pct}%`;
     const bm = (t.marks || []).length ? ` · ${t.marks.length} bookmark${t.marks.length > 1 ? 's' : ''}` : '';
-    return `<li><div class="t" data-open="${esc(t.k)}"><b>${esc(t.title)}</b><span>${esc(t.source && t.source.startsWith('http') ? 'Web' : t.source || 'Text')} · ${where}${bm}${kp}</span><div class="meter"><i style="width:${pct}%"></i></div></div><button class="del" data-del="${esc(t.k)}" aria-label="Delete">Delete</button></li>`;
+    return `<li><div class="t" data-open="${esc(t.k)}"><b>${esc(t.title)}</b><span>${esc(t.source && t.source.startsWith('http') ? 'Web' : t.source || 'Text')} · ${where}${bm}${kp}</span><div class="meter"><i style="width:${pct}%"></i></div></div><button class="del" data-move="${esc(t.k)}" aria-label="Move to another category">${libCat === 'all' ? CAT_NAME[catOf(t)] : 'Move'}</button><button class="del" data-del="${esc(t.k)}" aria-label="Delete">Delete</button></li>`;
   }).join('');
 }
 async function openText(id) {
@@ -1113,8 +1151,19 @@ async function mergeIn(words, phrases, picks, progress = [], hard = [], lib = []
   if (hardChanged) { await Store.put('meta', {k: 'hard', v: [...S.hard.values()]}); changed++; }
   // library list: only ever grows
   let libChanged = false; const seenL = new Set();
-  for (const r of lib) { if (!r || !r.k) continue; seenL.add(r.k); if (!S.lib.has(r.k)) { S.lib.set(r.k, {k: r.k, ti: r.ti || '', d: r.d || 0}); libChanged = true; } }
+  const recat = [];
+  for (const r of lib) {
+    if (!r || !r.k) continue; seenL.add(r.k); const mine = S.lib.get(r.k);
+    if (!mine) { const v = {k: r.k, ti: r.ti || '', d: r.d || 0}; if (r.cd) { v.c = r.c || ''; v.cd = r.cd; } S.lib.set(r.k, v); libChanged = true; if (r.cd) recat.push(v); }
+    else if ((r.cd || 0) > (mine.cd || 0)) { mine.c = r.c || ''; mine.cd = r.cd; libChanged = true; recat.push(mine); } // newest category choice wins
+    else if ((mine.cd || 0) > (r.cd || 0)) localNewer = true;
+  }
   for (const k of S.lib.keys()) if (!seenL.has(k)) localNewer = true;
+  if (recat.length) { // move the matching items on this device too
+    const byKey = new Map(recat.map(e => [e.k, e]));
+    for (const t of await Store.all('texts')) { const e = byKey.get(libKey(t)); if (!e) continue; const c = CATS.includes(e.c) ? e.c : undefined; if (t.cat !== c) { if (c) t.cat = c; else delete t.cat; await Store.put('texts', t); } }
+    await refreshLibrary();
+  }
   if (libChanged) { await Store.put('meta', {k: 'lib', v: [...S.lib.values()]}); setTimeout(fetchLibrary, 0); }
   if (changed) { keyCache.clear(); if (S.cur && !$('#readerView').hidden) { S.tokens.forEach(t => t.k = keyFor(t.w)); refreshColours(); } }
   return {changed: changed + (progChanged ? 1 : 0), localNewer};
@@ -1235,6 +1284,9 @@ function wire() {
     if (t.dataset.shelf) return addFromShelf(t.dataset.shelf, t);
     if (t.dataset.lv) { shelfLv = t.dataset.lv; try { localStorage.setItem('shelfLv', shelfLv); } catch (e) {} return renderShelf(); }
     if (t.dataset.open) return openText(t.dataset.open);
+    if (t.dataset.cat) { libCat = t.dataset.cat; try { localStorage.setItem('libCat', libCat); } catch (e) {} return renderLibrary(); }
+    if (t.dataset.move) return catModal(t.dataset.move);
+    if (t.dataset.setcat) return setCat(t.dataset.id, t.dataset.setcat);
     if (t.dataset.del) {
       if (t.dataset.armed) { const gone = S.texts.find(x => x.k === t.dataset.del); const lk = gone && libKey(gone); if (lk) { libHidden.add(lk); await saveHidden(); } await Store.del('texts', t.dataset.del); return refreshLibrary(); }
       t.dataset.armed = '1'; t.textContent = 'Tap again to delete'; setTimeout(() => { if (t.isConnected) { delete t.dataset.armed; t.textContent = 'Delete'; } }, 3000); return;

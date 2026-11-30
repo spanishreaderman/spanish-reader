@@ -233,3 +233,7 @@ body.reading #readerView{overflow-x:hidden;touch-action:pan-y pinch-zoom}
 body.reading .page{touch-action:pan-y pinch-zoom}
 .peek{position:fixed;z-index:1;overflow:hidden;pointer-events:none;box-sizing:border-box}
 .peek[hidden]{display:none}
+.catPick{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.catPick button{padding:12px;font-size:16px;text-align:left}
+.catPick small{color:inherit;opacity:.7}
+.lib .del[data-move]{white-space:nowrap}
