@@ -1,7 +1,7 @@
 /* Lector: offline Spanish reader. Plain JS, no build step. */
 (() => {
 'use strict';
-const VERSION = '0.2.21'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
+const VERSION = '0.2.22'; // raise with every release (0.2.0, 0.2.1, 0.2.2 ...), together with VERSION in sw.js
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const KNOWN = 5, IGNORED = 9; // 0 = never marked, 1 = looked up / marked not known (old levels 2 to 4 read as 1)
@@ -459,6 +459,57 @@ async function importEPUB(file) {
   }
   return addText(title, paras, 'EPUB', chapters.length ? dedupeChapters(chapters, paras.length) : null);
 }
+// Word .docx: a zip of XML. Text comes from word/document.xml; headings are found from the paragraph style
+// (Heading 1-6 / Title, worked out from styles.xml so a Spanish Word's 'Título 1' counts too) or an outline level.
+async function importDOCX(file) {
+  if (!window.JSZip) throw new Error('Word reader did not load.');
+  let zip; try { zip = await JSZip.loadAsync(file); } catch (e) { throw new Error('This does not look like a Word .docx file. Old .doc files need to be saved as .docx (or PDF) first.'); }
+  const read = p => { const f = zip.file(p); return f ? f.async('text') : Promise.resolve(null); };
+  const xml = s => new DOMParser().parseFromString(s, 'application/xml');
+  const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const docTxt = await read('word/document.xml'); if (!docTxt) throw new Error('This Word file looks damaged (it has no document.xml).');
+  progress('Reading the Word document');
+  const attr = (el, n) => el && (el.getAttributeNS(W, n) || el.getAttribute('w:' + n));
+  const kid = (el, n) => el && [...el.children].find(c => c.localName === n);
+  const headStyle = new Map(); // style id -> true when it is a heading or title style
+  try {
+    const st = await read('word/styles.xml');
+    if (st) for (const s of xml(st).getElementsByTagNameNS(W, 'style')) {
+      const id = attr(s, 'styleId'); const name = (attr(kid(s, 'name'), 'val') || '').toLowerCase();
+      const ol = attr(kid(kid(s, 'pPr'), 'outlineLvl'), 'val');
+      if (id && (/^(heading [1-6]|title|t[ií]tulo( [1-6])?)$/.test(name) || (ol != null && +ol < 6))) headStyle.set(id, true);
+    }
+  } catch (e) { console.warn('Word styles not read', e); }
+  const isHead = id => !!id && (headStyle.get(id) || /^(heading[1-6]|title|t[ií]tulo[1-6]?)$/i.test(id));
+  const paras = [];
+  const doPara = p => {
+    const pPr = kid(p, 'pPr');
+    const head = isHead(attr(kid(pPr, 'pStyle'), 'val')) || (attr(kid(pPr, 'outlineLvl'), 'val') != null && +attr(kid(pPr, 'outlineLvl'), 'val') < 6);
+    let txt = '';
+    const walk = el => {
+      for (const c of el.children) {
+        const n = c.localName;
+        if (n === 'pPr' || n === 'rPr' || n === 'delText' || n === 'instrText' || n === 'Fallback' || n === 'footnoteReference' || n === 'endnoteReference' || n === 'del') continue;
+        if (n === 't') txt += c.textContent;
+        else if (n === 'tab') txt += ' ';
+        else if (n === 'br' || n === 'cr') { if (attr(c, 'type') === 'page') { flushPart(); } else txt += '\n'; }
+        else if (n === 'noBreakHyphen') txt += '-';
+        else if (n === 'p') { flushPart(); doPara(c); } // a text box inside the paragraph
+        else walk(c);
+      }
+    };
+    const flushPart = () => { const q = txt.replace(/[^\S\n]+/g, ' ').trim(); if (q) paras.push(head ? '§ ' + q.replace(/\n/g, ' ') : q); txt = ''; };
+    walk(p); flushPart();
+  };
+  const body = xml(docTxt).getElementsByTagNameNS(W, 'body')[0];
+  if (!body) throw new Error('This Word file looks damaged.');
+  const walkBody = el => { for (const c of el.children) { if (c.localName === 'p') doPara(c); else if (c.localName !== 'sectPr' && c.localName !== 'Fallback') walkBody(c); } };
+  walkBody(body); // tables, content controls and the like hold paragraphs too
+  let title = '';
+  try { const core = await read('docProps/core.xml'); if (core) { const t = xml(core).getElementsByTagNameNS('*', 'title')[0]; title = t ? t.textContent.trim() : ''; } } catch (e) {}
+  if (JUNK_TITLE.test(title)) title = file.name.replace(/\.docx$/i, '').replace(/_+/g, ' ');
+  return addText(title, paras, 'Word');
+}
 function resolvePath(base, rel) {
   const parts = (base + rel).split('/'); const out = [];
   for (const p of parts) { if (p === '..') out.pop(); else if (p !== '.') out.push(p); }
@@ -608,7 +659,7 @@ function renderLibrary() {
   renderShelf(); renderLibNote();
   const ul = $('#libList'); const cont = $('#continue');
   const tabs = $('#catTabs');
-  if (!S.texts.length) { tabs.hidden = true; ul.innerHTML = '<li class="note">Nothing here yet. Import a PDF, EPUB or web page above.</li>'; cont.hidden = true; return; }
+  if (!S.texts.length) { tabs.hidden = true; ul.innerHTML = '<li class="note">Nothing here yet. Import a PDF, EPUB, Word document or web page above.</li>'; cont.hidden = true; return; }
   const n = {all: S.texts.length, books: 0, articles: 0, other: 0}; for (const t of S.texts) n[catOf(t)]++;
   tabs.hidden = false;
   tabs.innerHTML = ['all', ...CATS].map(c => `<button data-cat="${c}" class="${c === libCat ? 'on' : ''}" aria-pressed="${c === libCat}">${CAT_NAME[c]}<small>${n[c]}</small></button>`).join('');
@@ -1274,8 +1325,8 @@ function wire() {
     if (t.matches('[data-close]')) return closeModal();
     if (t.dataset.imp) {
       const kind = t.dataset.imp;
-      if (kind === 'pdf' || kind === 'epub' || kind === 'txt') {
-        fi.accept = kind === 'pdf' ? '.pdf,application/pdf' : kind === 'epub' ? '.epub,application/epub+zip' : '.txt,text/plain';
+      if (kind === 'pdf' || kind === 'epub' || kind === 'txt' || kind === 'docx') {
+        fi.accept = kind === 'pdf' ? '.pdf,application/pdf' : kind === 'epub' ? '.epub,application/epub+zip' : kind === 'docx' ? '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document' : '.txt,text/plain';
         fi.dataset.kind = kind; fi.value = ''; fi.click(); return;
       }
       if (kind === 'web') return modal(`<div class="sh-head"><div class="sh-word">Import a web page</div><button data-close>✕</button></div><form id="webForm" class="form"><label for="webUrl">Page address</label><input id="webUrl" type="url" inputmode="url" placeholder="https://elpais.com/…" required autocapitalize="off"><p class="note">Needs internet while importing. After that the article is saved for offline reading.</p><button class="primary wide">Import</button></form>`);
@@ -1359,8 +1410,8 @@ function wire() {
   document.addEventListener('change', async e => {
     if (e.target.id === 'note') { const sh = $('#sheet'); await setNote(sh.dataset.key, e.target.value.trim(), !!sh.dataset.phrase); if (!$('#readerView').hidden) refreshColours(); }
     if (e.target.id === 'fileInput' && e.target.files[0]) {
-      const f = e.target.files[0]; const kind = /\.epub$/i.test(f.name) ? 'epub' : /\.pdf$/i.test(f.name) ? 'pdf' : e.target.dataset.kind;
-      runImport(() => kind === 'pdf' ? importPDF(f) : kind === 'epub' ? importEPUB(f) : f.text().then(tx => importPlain(f.name.replace(/\.\w+$/, ''), tx, 'Text')));
+      const f = e.target.files[0]; const kind = /\.epub$/i.test(f.name) ? 'epub' : /\.pdf$/i.test(f.name) ? 'pdf' : /\.docx$/i.test(f.name) ? 'docx' : e.target.dataset.kind;
+      runImport(() => kind === 'pdf' ? importPDF(f) : kind === 'epub' ? importEPUB(f) : kind === 'docx' ? importDOCX(f) : f.text().then(tx => importPlain(f.name.replace(/\.\w+$/, ''), tx, 'Text')));
     }
     if (e.target.id === 'restoreInput' && e.target.files[0]) {
       try { $('#bkMsg').textContent = 'Restoring…'; $('#bkMsg').textContent = await restoreBackup(e.target.files[0], e.target.dataset.mode); e.target.value = ''; } catch (err) { $('#bkMsg').innerHTML = '<span class="err">' + esc(err.message) + '</span>'; }

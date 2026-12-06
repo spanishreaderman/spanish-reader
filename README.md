@@ -2,7 +2,7 @@
 
 A personal, LingQ-style Spanish reader that runs as a web app on iPhone (Add to Home Screen) and works offline once opened.
 
-- Import PDF, EPUB, web pages, plain text or pasted text
+- Import PDF, EPUB, Word (.docx), web pages, plain text or pasted text
 - Words are coloured: blue = new, yellow = tapped this reading session, plain = known
 - Tap a word for an instant English meaning from the bundled offline dictionary; extend the selection to look up phrases
 - Known words are remembered by their dictionary form, so *hablo*, *hablé* and *hablando* all count as *hablar*
